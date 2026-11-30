@@ -14,6 +14,7 @@ function redirectNoStore(url: string) {
 	const res = NextResponse.redirect(url, { status: 302 });
 	res.headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
 	res.headers.set("Pragma", "no-cache");
+	res.headers.set("Referrer-Policy", "no-referrer");
 	return res;
 }
 
@@ -24,10 +25,13 @@ export async function GET(request: NextRequest) {
 	const state = searchParams.get("state");
 	const error = searchParams.get("error");
 
-	// Cloudflare 返回错误（用户拒绝授权等）
+	// Cloudflare 返回错误（用户拒绝授权等）：保留 state 供 App 做请求关联校验
 	if (error) {
 		const errorDesc = searchParams.get("error_description") ?? error;
-		return redirectNoStore(`${APP_CALLBACK}?error=${encodeURIComponent(errorDesc)}`);
+		const url = new URL(APP_CALLBACK);
+		url.searchParams.set("error", errorDesc);
+		if (state) url.searchParams.set("state", state);
+		return redirectNoStore(url.toString());
 	}
 
 	// 缺少必要参数

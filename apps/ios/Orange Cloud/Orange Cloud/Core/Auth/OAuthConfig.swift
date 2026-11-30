@@ -9,8 +9,8 @@
 import Foundation
 
 nonisolated enum OAuthConfig {
-    /// 官方 OAuth Client（Cloudflare Dashboard → OAuth clients）。
-    /// 仅供官方构建使用；自编译请自建 Client 与回调中转，见 CONTRIBUTING.md。
+    /// 自建 OAuth Client（Cloudflare Dashboard → OAuth clients）。
+    /// 自编译构建用自建 Client 与回调中转，见 CONTRIBUTING.md。
     static let clientID = "b70cf42ec27b71f519ffa013c27eabe8"
 
     /// 自定义 scheme，供 Web 后端 302 跳回 App

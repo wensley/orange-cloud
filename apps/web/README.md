@@ -23,7 +23,7 @@ The landing page and OAuth callback relay for Orange Cloud, deployed on Cloudfla
 - On Cloudflare Workers, next-intl's middleware must be an **edge `middleware.ts`** — the Next 16 `proxy.ts` convention runs on the Node runtime, which Workers doesn't support.
 - The screenshot gallery images live in `public/shots/<locale>/` (`01_dashboard.jpg` …); zh-HK reuses the zh-Hant set.
 - The changelog section reads the static `@orange-cloud/changelog` package directly (`live: true` entries only). No D1, no release-state gating anymore — a version appears as soon as it is marked live in the changelog package.
-- The Android badge is Google Play only. There is no `/api/geo` region check and no direct APK download anymore.
+- The Android download entry has been removed. There is no `/api/geo` region check and no direct APK download anymore.
 
 ## Configure your own domain
 
@@ -32,7 +32,7 @@ Two places, keep them identical (default is `orange.zhcn.xyz`):
 1. `wrangler.jsonc` → `routes[0].pattern`
 2. `src/lib/site/urls.ts` → `NEXT_PUBLIC_SITE_URL` env var (see [`.env.example`](.env.example))
 
-Then register `https://<your-domain>/oauth/callback` as the redirect URI of **your own** Cloudflare OAuth client — see the self-hosted OAuth checklist in `WEB_OAUTH_HANDOFF.md` (kept next to this repo at `~/workspace/orange-cloud-build/WEB_OAUTH_HANDOFF.md`, not committed to git).
+Then register `https://<your-domain>/oauth/callback` as the redirect URI of **your own** Cloudflare OAuth client — see the self-hosted OAuth checklist in the project handoff doc (not committed to git).
 
 ## Develop
 
@@ -54,10 +54,15 @@ pnpm cf-typegen   # regenerate cloudflare-env.d.ts after changing wrangler.jsonc
 ## Deploy
 
 ```bash
-# first time in your own account:
+# first time in your own account, inside apps/web/:
 wrangler r2 bucket create orange-cloud-web-cache
-pnpm deploy       # opennextjs-cloudflare build && deploy
+
+# from the repo root:
+pnpm --filter web run deploy
+# or inside apps/web/:
+pnpm run deploy   # opennextjs-cloudflare build && deploy
 ```
+Do not run `pnpm deploy` at the repo root: the root package.json has no `deploy` script (only `deploy:web` via turbo).
 
 ## What was removed (vs official 2.2.0)
 
