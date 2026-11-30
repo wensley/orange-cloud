@@ -1,7 +1,7 @@
 import type { MetadataRoute } from "next";
 import { siteUrls } from "@/lib/site/urls";
 
-// URL 清单与 IndexNow 推送同源，见 src/lib/site/urls.ts。
+// URL 清单见 src/lib/site/urls.ts（精简版：只剩落地页 + 法务/联系页）。
 export default function sitemap(): MetadataRoute.Sitemap {
 	return siteUrls().map((entry) => ({
 		url: entry.url,

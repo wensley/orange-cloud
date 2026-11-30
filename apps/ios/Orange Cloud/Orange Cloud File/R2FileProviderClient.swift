@@ -24,7 +24,7 @@ actor R2FileProviderClient {
 
     private static let keychainService = "app.orangecloud.oauth"
     private static let keychainAccessGroup = "6G78MMY657.jiamin.chen.orange-cloud.shared"
-    private static let oauthClientID = "102240eb9095a1965ee11813ef4788cd"
+    private static let oauthClientID = "b70cf42ec27b71f519ffa013c27eabe8"
     private static let oauthTokenURL = URL(string: "https://dash.cloudflare.com/oauth2/token")!
     private let apiBase = URL(string: "https://api.cloudflare.com/client/v4")!
 

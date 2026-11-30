@@ -1,31 +1,27 @@
-// 站点可索引 URL 的唯一清单：sitemap.xml 与 IndexNow 推送都读这里，避免两处各写一份而漂移。
+// 精简版站点 URL 清单：只剩落地页 + 法务/联系页（/privacy、/terms、/contact）。
+// 指南、购买页、后台、榜单等已随 web 精简一并删除，sitemap 只读这里。
 //
-// 每个条目带 `updated`（内容版本，YYYY-MM-DD）：
-//   - sitemap 用它做 <lastmod>；
-//   - IndexNow 用它判断「这个 URL 自上次推送后有没有变」（见 src/lib/indexnow/）。
-// 所以改了页面内容就要把日期往前推，否则搜索引擎不会被通知。
+// 站点地址可配置：部署时设置 NEXT_PUBLIC_SITE_URL（例如 https://orange.zhcn.xyz），
+// 未设置时默认 https://orange.zhcn.xyz。注意：改了域名要同步改 wrangler.jsonc 的
+// routes，以及 Cloudflare OAuth client 里注册的 redirect URI。
 
 import { routing } from "../../i18n/routing";
-import { GUIDE_LOCALES, guidePath, guidesFor } from "../guides/guides";
 
-export const SITE_URL = "https://o-c.do";
-export const SITE_HOST = "o-c.do";
+export const SITE_URL =
+	process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "") ?? "https://orange.zhcn.xyz";
+export const SITE_HOST = new URL(SITE_URL).host;
 
 export type SiteUrlEntry = {
 	url: string;
-	/** 内容版本 'YYYY-MM-DD'：sitemap 的 lastmod + IndexNow 的变更判定 */
+	/** 内容版本 'YYYY-MM-DD'：sitemap 的 <lastmod>。改了页面内容就把日期往前推。 */
 	updated: string;
 	/** 同一内容的各语言 URL（hreflang），键为 locale；无多语言版本时省略 */
 	languages?: Record<string, string>;
 };
 
-/**
- * 落地页 / 法务页——**改动这些页面（含 src/messages 的文案）后，手动把日期改成当天**。
- * 以前 sitemap 这几条的 lastmod 写的是 `new Date()`（每次抓取都是"刚刚更新"），
- * 既不真实，也没法用来判断该不该推送 IndexNow。
- */
+/** 落地页 / 法务页 */
 const STATIC_PAGES: { path: string; updated: string }[] = [
-	{ path: "", updated: "2026-08-08" },
+	{ path: "", updated: "2026-11-30" },
 	{ path: "/privacy", updated: "2026-06-12" },
 	{ path: "/terms", updated: "2026-06-12" },
 	{ path: "/contact", updated: "2026-06-12" },
@@ -37,45 +33,16 @@ export function localeUrl(locale: string, path: string): string {
 	return `${SITE_URL}${prefix}${path}`;
 }
 
-function newest(dates: string[]): string {
-	return dates.reduce((a, b) => (a > b ? a : b));
-}
-
-/** 全站可索引条目（静态页 + 指南索引 + 指南文章），带 hreflang 分组。 */
+/** 全站可索引条目（静态页，带 hreflang 分组）。 */
 export function siteUrls(): SiteUrlEntry[] {
-	const statics: SiteUrlEntry[] = STATIC_PAGES.map(({ path, updated }) => ({
+	return STATIC_PAGES.map(({ path, updated }) => ({
 		url: localeUrl(routing.defaultLocale, path),
 		updated,
 		languages: Object.fromEntries(routing.locales.map((locale) => [locale, localeUrl(locale, path)])),
 	}));
-
-	// 指南板块只有英文与简体中文两套，且文章各写各的：
-	// 只有索引页互为 alternates，文章不列，避免指向不存在的语言版本
-	const guides: SiteUrlEntry[] = GUIDE_LOCALES.flatMap((locale) => {
-		const list = guidesFor(locale);
-		return [
-			{
-				url: `${SITE_URL}${guidePath(locale, "/guides")}`,
-				// 索引页跟着「最新的一篇」走（原来取 list[0]，而清单是按时间正序排的，取到的是最老的一篇）
-				updated: newest(list.map((guide) => guide.updated)),
-				languages: Object.fromEntries(
-					GUIDE_LOCALES.map((l) => [l, `${SITE_URL}${guidePath(l, "/guides")}`]),
-				),
-			},
-			...list.map((guide) => ({
-				url: `${SITE_URL}${guidePath(locale, `/guides/${guide.slug}`)}`,
-				updated: guide.updated,
-			})),
-		];
-	});
-
-	return [...statics, ...guides];
 }
 
-/**
- * 摊平成「一个 URL 一行」：IndexNow 推的是真实页面地址，
- * 所以静态页的 13 个语言版本各算一条（sitemap 里它们是 alternates，只出现一次）。
- */
+/** 摊平成「一个 URL 一行」。 */
 export function indexableUrls(): { url: string; updated: string }[] {
 	const seen = new Map<string, string>();
 	for (const entry of siteUrls()) {

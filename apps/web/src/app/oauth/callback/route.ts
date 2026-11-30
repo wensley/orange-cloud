@@ -1,9 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 
 // OAuth 回调中转：Cloudflare 只接受 https redirect_uri，
-// 此路由将授权码 302 透传给 iOS App 的自定义 scheme。
-// 不存 code、不换 Token、不验 state（验证在 iOS App 端做，PKCE 保证安全）。
+// 此路由将授权码 302 透传给 App（iOS / Android 共用）的自定义 scheme。
+// 不存 code、不换 Token、不验 state（验证在 App 端做，PKCE 保证安全）。
+// 自建部署时，本路由的公开地址就是 redirect_uri：
+//   https://<你的域名>/oauth/callback（默认 https://orange.zhcn.xyz/oauth/callback），
+// 必须与你自建 Cloudflare OAuth client 里注册的 redirect URI 逐字一致，
+// 且 App 端 OAuthConfig 里的 redirectURI 也要改成同一地址。
 const APP_CALLBACK = "orangecloud://oauth/callback";
+
+// 回调带授权码，禁止任何缓存：302 响应加 no-store，防止中间缓存复用旧 code/state。
+function redirectNoStore(url: string) {
+	const res = NextResponse.redirect(url, { status: 302 });
+	res.headers.set("Cache-Control", "no-store, no-cache, must-revalidate");
+	res.headers.set("Pragma", "no-cache");
+	return res;
+}
 
 export async function GET(request: NextRequest) {
 	const { searchParams } = request.nextUrl;
@@ -15,17 +27,17 @@ export async function GET(request: NextRequest) {
 	// Cloudflare 返回错误（用户拒绝授权等）
 	if (error) {
 		const errorDesc = searchParams.get("error_description") ?? error;
-		return NextResponse.redirect(`${APP_CALLBACK}?error=${encodeURIComponent(errorDesc)}`, { status: 302 });
+		return redirectNoStore(`${APP_CALLBACK}?error=${encodeURIComponent(errorDesc)}`);
 	}
 
 	// 缺少必要参数
 	if (!code || !state) {
-		return NextResponse.redirect(`${APP_CALLBACK}?error=invalid_response`, { status: 302 });
+		return redirectNoStore(`${APP_CALLBACK}?error=invalid_response`);
 	}
 
 	const appCallbackUrl = new URL(APP_CALLBACK);
 	appCallbackUrl.searchParams.set("code", code);
 	appCallbackUrl.searchParams.set("state", state);
 
-	return NextResponse.redirect(appCallbackUrl.toString(), { status: 302 });
+	return redirectNoStore(appCallbackUrl.toString());
 }

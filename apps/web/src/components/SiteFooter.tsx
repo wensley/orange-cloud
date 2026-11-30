@@ -4,9 +4,7 @@ import { Link } from "@/i18n/navigation";
 /** 页脚：纯内容、不带天色——颜色全部取自所在 theme 上下文 */
 export default async function SiteFooter() {
 	const t = await getTranslations("footer");
-	// 指南板块有英文与简体中文两套，只在这两种页脚露出入口（也是 /guides 的抓取入口）
 	const locale = await getLocale();
-	const guidesLabel = locale === "zh-Hans" ? "指南" : "Guides";
 	// 公司官网只有简中（默认）/ 繁中 / 英文三套，港繁并入繁中
 	const companySite =
 		locale === "zh-Hans"
@@ -33,11 +31,6 @@ export default async function SiteFooter() {
 						})}
 					</p>
 					<nav className="flex items-center gap-6 text-[13px]">
-						{(locale === "en" || locale === "zh-Hans") && (
-							<Link href="/guides" className="link-quiet">
-								{guidesLabel}
-							</Link>
-						)}
 						<Link href="/privacy" className="link-quiet">
 							{t("privacy")}
 						</Link>

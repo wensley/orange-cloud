@@ -4,9 +4,6 @@ import { shotLocale } from "@/i18n/routing";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
 import AppStoreBadge, { TESTFLIGHT_URL, APP_STORE_COMING } from "@/components/AppStoreBadge";
-import HomeRankBadge from "@/components/HomeRankBadge";
-import AndroidBadge from "@/components/AndroidBadge";
-import { getBuyContent } from "@/lib/buy/content";
 import PhoneDemo, { type PhoneStrings } from "@/components/PhoneDemo";
 import HorizonArc from "@/components/HorizonArc";
 import Reveal from "@/components/Reveal";
@@ -14,9 +11,6 @@ import Stars from "@/components/Stars";
 import FeatureIcon from "@/components/FeatureIcon";
 import ChangelogTabs from "@/components/ChangelogTabs";
 import { decoratedReleases, localize } from "@orange-cloud/changelog";
-import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { getReleaseState, type ReleaseState } from "@/lib/livestate/store";
-import { apoluUrl } from "@/lib/sibling/apolu";
 
 const SHOT_FILES = [
 	"01_dashboard",
@@ -31,15 +25,14 @@ const SHOT_FILES = [
 
 const FEATURE_ICONS = ["dns", "analytics", "tail", "storage", "waf", "tunnel", "widget", "accounts"];
 
-// 更新历史按 D1 release_state 门控（审核中 / 已上架）；ISR 每 60s 重新生成以反映 ASC/Play 信号（约 1 分钟内翻牌）。
-export const revalidate = 60;
+// 精简版：落地页为静态内容，更新历史直接取 changelog 包里 live:true 的版本，
+// 不再读 D1、不再按上架状态门控。
 
 export default async function HomePage({ params }: { params: Promise<{ locale: string }> }) {
 	const { locale } = await params;
 	setRequestLocale(locale);
 	const t = await getTranslations();
 	const shots = shotLocale(locale);
-	const buy = getBuyContent(locale);
 
 	const phoneStrings = t.raw("phone") as PhoneStrings;
 	const trustCards = t.raw("trust.cards") as Array<{ t: string; b: string }>;
@@ -47,15 +40,8 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
 	const featureItems = t.raw("features.items") as Array<{ t: string; b: string }>;
 	const freeItems = t.raw("pro.freeItems") as string[];
 	const proItems = t.raw("pro.proItems") as string[];
-	let releaseState: ReleaseState = {};
-	try {
-		const { env } = getCloudflareContext();
-		if (env.IAP_DB) releaseState = await getReleaseState(env.IAP_DB);
-	} catch {
-		// 构建期 / 无 D1 绑定：回退到 live 标志门控（无 pending，仅展示 live:true 条目）
-	}
 	const renderTrack = (track: "ios" | "android") =>
-		decoratedReleases(track, releaseState[track]).map(({ release: r, status }) => ({
+		decoratedReleases(track, undefined).map(({ release: r, status }) => ({
 			version: r.version,
 			date: r.date,
 			channel: r.channel,
@@ -104,18 +90,9 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
 										comingLabel={t("badge.comingLabel")}
 										coming={APP_STORE_COMING}
 									/>
-									{/* Android：大陆 → 官网下载 APK + Google Play；其余 → 仅 Google Play。客户端按 /api/geo 判定。 */}
-									<AndroidBadge locale={locale} strings={buy.download} />
 								</div>
 								<p className="mt-3 text-[13px] t-tertiary">{t("hero.note")}</p>
 							</Reveal>
-							{/* 按访客 IP 所在地区展示当前 App Store 排名（未上榜/非追踪地区不渲染）。 */}
-							<HomeRankBadge
-								className="mt-5"
-								locale={locale}
-								badgeTemplate={t.raw("rank.badge")}
-								ariaLabel={t("rank.ariaLabel")}
-							/>
 							<Reveal index={4}>
 								<HorizonArc className="mt-10 max-w-[520px]" />
 							</Reveal>
@@ -350,44 +327,6 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
 					</div>
 				</section>
 
-				{/* —— 同一个开发者：Apolu · 深夜 —— */}
-				<section className="sky-band band-night" aria-labelledby="sibling-heading">
-					<div className="mx-auto max-w-[820px] px-6 pb-4 pt-16">
-						<Reveal index={0}>
-							<a
-								href={apoluUrl(locale)}
-								target="_blank"
-								rel="noopener"
-								className="glass r-island sibling-card group flex flex-col items-center gap-5 p-7 text-center no-underline transition-colors duration-200 sm:flex-row sm:items-center sm:text-start"
-							>
-								<Image
-									src="/icons/apolu-180.png"
-									alt=""
-									width={180}
-									height={180}
-									unoptimized
-									className="h-16 w-16 shrink-0 rounded-[14px] shadow-[0_8px_22px_rgba(0,0,0,0.28)]"
-								/>
-								<div className="min-w-0">
-									<p className="text-[11px] font-semibold uppercase tracking-[0.18em] t-secondary">{t("sibling.eyebrow")}</p>
-									<h2 id="sibling-heading" className="f-display mt-1.5 text-[20px] font-semibold t-primary">
-										{t("sibling.name")}
-										<span className="t-secondary"> · </span>
-										<span className="font-normal t-secondary">{t("sibling.tagline")}</span>
-									</h2>
-									<p className="mt-2 text-[15px] leading-relaxed t-secondary">{t("sibling.body")}</p>
-									<p className="mt-3 text-[14px] font-semibold" style={{ color: "var(--oc-orange)" }}>
-										{t("sibling.cta")}
-										<span className="ms-1 inline-block transition-transform duration-200 rtl:rotate-180 group-hover:translate-x-1 rtl:group-hover:-translate-x-1" aria-hidden="true">
-											&rarr;
-										</span>
-									</p>
-								</div>
-							</a>
-						</Reveal>
-					</div>
-				</section>
-
 				{/* —— 终幕 CTA + 页脚 · 深夜 —— */}
 				<section className="sky-band band-night relative">
 					<Stars />
@@ -414,7 +353,6 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
 									comingLabel={t("badge.comingLabel")}
 									coming={APP_STORE_COMING}
 								/>
-								<AndroidBadge locale={locale} strings={buy.download} />
 							</div>
 							<p className="mt-5 text-[13px] t-tertiary">{t("cta.requirement")}</p>
 						</Reveal>

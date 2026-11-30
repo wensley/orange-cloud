@@ -1,11 +1,14 @@
-# Orange Cloud Web
+# Orange Cloud Web — 精简版（分支 `web-simplified-oauth`）
 
-The landing page and OAuth callback relay for [Orange Cloud](https://github.com/chen2he/orange-cloud), deployed at [o-c.do](https://o-c.do) on Cloudflare Workers.
+The landing page and OAuth callback relay for Orange Cloud, deployed on Cloudflare Workers.
+精简自官方 `apps/web`（2.2.0），只保留落地页 + OAuth 回调中转；购买、后台、榜单、SEO/GEO 全部删除。
+参考了 rento666/orange-cloud-self 的精简思路，但**没有用它的域名、没有用它的旧版本代码**，全部改动都在 2.2.0 底子上重做。
 
 ## What this app does
 
-- **Landing page** in five locales (en / zh-Hans / zh-Hant / zh-HK / ja) via `next-intl`, with `localePrefix: "as-needed"` — English lives at `/`, other locales at `/zh-Hans` etc. Also serves `/privacy`, `/terms`, and `/contact`, which the iOS app links to.
-- **OAuth callback relay** at `/oauth/callback` ([route.ts](src/app/oauth/callback/route.ts)): Cloudflare's OAuth only accepts `https` redirect URIs, so this route 302-redirects the authorization `code` and `state` straight to the iOS app's custom scheme (`orangecloud://oauth/callback`). It stores nothing and never exchanges the code — the token exchange and `state` validation happen on-device, secured by PKCE.
+- **Landing page** in 13 locales via `next-intl`, `localePrefix: "as-needed"` — English at `/`, others at `/zh-Hans` etc. Also serves `/privacy`, `/terms`, `/contact` (linked from the apps).
+- **OAuth callback relay** at `/oauth/callback` ([route.ts](src/app/oauth/callback/route.ts)): Cloudflare OAuth only accepts `https` redirect URIs, so this route 302-redirects the authorization `code` and `state` straight to the app's custom scheme (`orangecloud://oauth/callback`). It stores nothing and never exchanges the code — the token exchange and `state` validation happen on-device, secured by PKCE.
+- **Nothing else**: no storefront, no Stripe / Apple IAP, no admin dashboard, no D1 database, no cron, no IndexNow, no guides section.
 
 ## Stack
 
@@ -19,30 +22,17 @@ The landing page and OAuth callback relay for [Orange Cloud](https://github.com/
 - `/oauth/callback` sits **outside** the `[locale]` segment, and the middleware matcher in [`src/middleware.ts`](src/middleware.ts) explicitly excludes `oauth` — the callback must reach the route handler untouched. Don't let locale routing swallow it.
 - On Cloudflare Workers, next-intl's middleware must be an **edge `middleware.ts`** — the Next 16 `proxy.ts` convention runs on the Node runtime, which Workers doesn't support.
 - The screenshot gallery images live in `public/shots/<locale>/` (`01_dashboard.jpg` …); zh-HK reuses the zh-Hant set.
+- The changelog section reads the static `@orange-cloud/changelog` package directly (`live: true` entries only). No D1, no release-state gating anymore — a version appears as soon as it is marked live in the changelog package.
+- The Android badge is Google Play only. There is no `/api/geo` region check and no direct APK download anymore.
 
-## SEO / GEO (AI visibility)
+## Configure your own domain
 
-What's wired up:
+Two places, keep them identical (default is `orange.zhcn.xyz`):
 
-- **`robots.ts`** tiers AI crawlers: search/retrieval bots (OAI-SearchBot, Claude-SearchBot, PerplexityBot) and user-triggered bots (ChatGPT-User, Claude-User, Perplexity-User) are allowed; training crawlers (GPTBot, ClaudeBot, Meta-ExternalAgent, CCBot), opt-out tokens (Google-Extended, Applebot-Extended), and undeclared crawlers (Bytespider) are blocked. `/oauth/` is excluded everywhere.
-- **`public/llms.txt`** — Markdown overview of the product, key pages, pricing, and the GitHub repo for AI retrieval ([spec](https://llmstxt.org)).
-- **`sitemap.ts`** emits all pages with full hreflang alternates; `generateMetadata` covers canonical, hreflang, Open Graph, Twitter card, and `itunes` app association.
-- **JSON-LD** (`SoftwareApplication`) in the locale layout — only the Bing/Copilot index-enrichment path is known to consume it, so it stays minimal.
-- **IndexNow** — changed pages are pushed to Bing (and Yandex / Seznam / Naver / Yep, which share the protocol) automatically:
-  - the URL list is generated from [`src/lib/site/urls.ts`](src/lib/site/urls.ts), the same source `sitemap.ts` reads. Each entry carries an `updated` date — **bump it when you change a page**, that date is both the sitemap `lastmod` and the "has this changed?" test;
-  - the daily cron in [`custom-worker.ts`](custom-worker.ts) (UTC 08:00) diffs that list against the `indexnow_urls` ledger in D1 and submits only what changed, then records it. Nothing changed → no outbound request;
-  - submissions go to `bing.com/indexnow` first, falling back to `api.indexnow.org` then `yandex.com/indexnow` — the protocol shares a submission with every participating engine, so the first 2xx is enough. **The neutral `api.indexnow.org` endpoint 429s from Cloudflare Workers egress IPs** (measured 2026-08-21: 429 for a single URL with no `Retry-After`, while the identical body from a residential IP got 202) — that's why it isn't first;
-  - the key file [`public/ae4368227a78d73327c42c34949e9075.txt`](public/ae4368227a78d73327c42c34949e9075.txt) is how search engines verify the domain. Don't delete or rename it.
+1. `wrangler.jsonc` → `routes[0].pattern`
+2. `src/lib/site/urls.ts` → `NEXT_PUBLIC_SITE_URL` env var (see [`.env.example`](.env.example))
 
-  To push immediately after publishing (instead of waiting for the cron), with the admin password:
-
-  ```bash
-  curl -X POST "https://o-c.do/api/indexnow" -H "Authorization: Bearer $ADMIN_PASSWORD"
-  ```
-
-  `GET /api/indexnow` previews what would be submitted without sending anything; add `?force=1` to either to ignore the ledger and resubmit everything.
-
-One-time manual steps (dashboard accounts required): verify the domain in [Google Search Console](https://search.google.com/search-console) and [Bing Webmaster Tools](https://www.bing.com/webmasters), submit `https://o-c.do/sitemap.xml` in both, and optionally list `llms.txt` at [directory.llmstxt.cloud](https://directory.llmstxt.cloud) / [llmstxt.site](https://llmstxt.site).
+Then register `https://<your-domain>/oauth/callback` as the redirect URI of **your own** Cloudflare OAuth client — see the self-hosted OAuth checklist in `WEB_OAUTH_HANDOFF.md` (kept next to this repo at `~/workspace/orange-cloud-build/WEB_OAUTH_HANDOFF.md`, not committed to git).
 
 ## Develop
 
@@ -64,7 +54,20 @@ pnpm cf-typegen   # regenerate cloudflare-env.d.ts after changing wrangler.jsonc
 ## Deploy
 
 ```bash
+# first time in your own account:
+wrangler r2 bucket create orange-cloud-web-cache
 pnpm deploy       # opennextjs-cloudflare build && deploy
 ```
 
-The official deployment uses the custom domain `o-c.do` (configured in `wrangler.jsonc` `routes`). For your own fork: change the `name` and `routes` in [`wrangler.jsonc`](wrangler.jsonc), deploy under your own Cloudflare account, then register `https://<your-domain>/oauth/callback` as the redirect URI of **your own** Cloudflare OAuth client (see [CONTRIBUTING.md](../../CONTRIBUTING.md)).
+## What was removed (vs official 2.2.0)
+
+| Area | Removed |
+| --- | --- |
+| Storefront | `src/app/[locale]/buy/*`, `src/lib/buy`, `BuyCheckout`, `BuyCodeResult`, `BindEmailForm`, `RecoverCodeForm`, `RefundRequestForm`, `ResetDevicesForm`, `src/lib/codes`, `src/lib/stripe`, `public/orange-cloud.apk`, `public/android/latest.json` |
+| Apple / Play IAP | `src/lib/appstore`, `src/lib/asc`, `src/lib/play`, `src/app/api/apple/*`, `src/app/api/asc/*`, `src/app/api/play/*`, `src/app/api/checkout/*`, `src/app/api/stripe/*`, deps `jose` + `@peculiar/x509` |
+| Admin | `src/app/admin/*`, `src/app/api/admin/*`, `src/lib/admin`, `src/lib/dashboard`, `src/components/dashboard/*` |
+| Ranks / IndexNow / SEO-GEO | `src/lib/ranks`, `src/lib/indexnow`, `src/lib/guides`, `src/app/[locale]/guides/*`, `src/app/api/guides/*`, `src/app/api/ranks/*`, `src/app/api/geo/*`, `src/app/api/indexnow/*`, `public/llms.txt`, IndexNow key file, Baidu verify file, `HomeRankBadge`, `custom-worker.ts` scheduled() + `wrangler.jsonc` crons |
+| Backend state | `migrations/` (D1), `src/lib/livestate`, `src/lib/ledger`, `src/lib/notify`, `wrangler.jsonc` D1 + `send_email` + `APPLE_IAP_*` vars, `src/lib/sibling` (Apolu cross-promo) |
+| Kept | Landing page, `/privacy` `/terms` `/contact`, `/oauth/callback`, `sitemap.xml` (static pages only), `robots.txt` (`/oauth/` disallowed), R2 incremental cache, `public/shots`, `public/og`, `public/icons`, badge SVGs |
+
+Known leftovers (harmless, noted for the next pass): `src/messages/*.json` still contain unused `buy`/`guides` keys; `PhoneDemo.tsx` contains a demo mock account literally named `o-c.do` (display-only mock data, not a URL reference).
