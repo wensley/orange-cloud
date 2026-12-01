@@ -265,93 +265,28 @@ struct ZoneDetailView: View {
             }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: zone.pinned)
-        .sensoryFeedback(.success, trigger: actionsViewModel.didPurge)
-        .sensoryFeedback(.success, trigger: actionsViewModel.didInvalidate)
         .task {
             await loadInitialData()
         }
         .refreshable {
             await refreshZoneData()
         }
-        .confirmationDialog(
-            pendingAction?.title ?? "",
-            isPresented: isPendingActionPresented,
-            titleVisibility: .visible,
-            presenting: pendingAction
-        ) { action in
-            Button(action.confirmLabel) {
-                Task {
-                    switch action {
-                    case .underAttack(let on): await actionsViewModel.setUnderAttack(on)
-                    case .devMode(let on):     await actionsViewModel.setDevMode(on)
-                    case .pause(let on):
-                        if await actionsViewModel.setPaused(on) {
-                            writeBackPaused(actionsViewModel.paused)
-                        }
-                    }
-                }
-            }
-        } message: { action in
-            Text(action.message(zoneName: zone.name))
-        }
-        .confirmationDialog("清理全部缓存？", isPresented: $showPurgeConfirm, titleVisibility: .visible) {
-            Button("清理", role: .destructive) {
-                Task { await actionsViewModel.purgeCache() }
-            }
-        } message: {
-            Text("将清空 \(zone.name) 在 Cloudflare 边缘的所有缓存，回源流量会短暂上升。")
-        }
-        .alert("缓存已清理", isPresented: $showPurgeDone) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text("边缘节点将在数秒内完成清理。")
-        }
-        .confirmationDialog("标记过期", isPresented: $showInvalidateConfirm, titleVisibility: .visible) {
-            Button("标记过期") {
-                Task { await actionsViewModel.purgeCache(action: .invalidate) }
-            }
-        } message: {
-            Text(String(localized: "将把该域名的全部缓存标记为过期。") + "\n"
-                 + String(localized: "保留缓存但标记为过期，下次请求时向源站校验；内容没变（304）就继续用缓存。需要源站返回 ETag 或 Last-Modified。"))
-        }
-        .alert("已标记为过期", isPresented: $showInvalidateDone) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text("保留缓存但标记为过期，下次请求时向源站校验；内容没变（304）就继续用缓存。需要源站返回 ETag 或 Last-Modified。")
-        }
-        .sheet(isPresented: $showPurgeSheet) {
-            PurgeCacheSheet(zoneName: zone.name) { mode, items, action in
-                switch mode {
-                case .url:    await actionsViewModel.purgeURLs(items, action: action)
-                case .prefix: await actionsViewModel.purgePrefixes(items, action: action)
-                case .host:   await actionsViewModel.purgeHosts(items, action: action)
-                case .tag:    await actionsViewModel.purgeTags(items, action: action)
-                }
-            }
-        }
-        .onChange(of: actionsViewModel.didPurge) {
-            showPurgeDone = true
-        }
-        .onChange(of: actionsViewModel.didInvalidate) {
-            showInvalidateDone = true
-        }
-        .alert("权限不足", isPresented: $showActionDenied) {
-            if let sessionId = auth.currentSessionId, !deniedScopeHint.isEmpty {
-                Button("一键重授权") {
-                    let scope = deniedScopeHint
-                    Task { await auth.reauthorize(sessionId: sessionId, additionalScopes: [scope]) }
-                }
-            }
-            Button("好", role: .cancel) {}
-        } message: {
-            Text("当前授权未包含此操作所需权限（\(deniedScopeHint)）。点「一键重授权」补齐，无需退出登录。")
-        }
-        .alert("操作失败", isPresented: isActionErrorPresented) {
-            apiErrorDocButton(for: actionsViewModel.error)
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(actionsViewModel.error ?? "")
-        }
+        .modifier(ZoneDetailDialogsModifier(
+            zoneName: zone.name,
+            actionsViewModel: actionsViewModel,
+            auth: auth,
+            pendingAction: $pendingAction,
+            isPendingActionPresented: isPendingActionPresented,
+            showPurgeConfirm: $showPurgeConfirm,
+            showInvalidateConfirm: $showInvalidateConfirm,
+            showPurgeSheet: $showPurgeSheet,
+            showPurgeDone: $showPurgeDone,
+            showInvalidateDone: $showInvalidateDone,
+            showActionDenied: $showActionDenied,
+            deniedScopeHint: deniedScopeHint,
+            isActionErrorPresented: isActionErrorPresented,
+            onWriteBackPaused: { [self] paused in writeBackPaused(paused) }
+        ))
     }
 
 
@@ -1041,6 +976,161 @@ struct ZoneDetailView: View {
         }
     }
 
+}
+
+// MARK: - 弹窗 / Sheet 集中修饰器
+//
+// body 的修饰链曾长达 17 个修饰符，Xcode 26.6 的 Swift 编译器先后在 :692（.alert 内嵌
+// Binding）、:392（settingToggleRow）、:181（ToolbarItem）超时——每次修完只走到下一个
+// 最慢表达式。这里把全部弹窗、Sheet、alert 和相关的 sensoryFeedback/onChange 抽成
+// 一个 ViewModifier，根 body 只剩一个 .modifier(...)；修饰器内部再按组拆成小函数，
+// 每组只含 2–3 个修饰符，避免修饰器自己的 body 又变成一条长链。行为与抽出前完全一致。
+
+private struct ZoneDetailDialogsModifier: ViewModifier {
+
+    let zoneName: String
+    let actionsViewModel: ZoneActionsViewModel
+    let auth: AuthManager
+    @Binding var pendingAction: PendingZoneAction?
+    let isPendingActionPresented: Binding<Bool>
+    @Binding var showPurgeConfirm: Bool
+    @Binding var showInvalidateConfirm: Bool
+    @Binding var showPurgeSheet: Bool
+    @Binding var showPurgeDone: Bool
+    @Binding var showInvalidateDone: Bool
+    @Binding var showActionDenied: Bool
+    let deniedScopeHint: String
+    let isActionErrorPresented: Binding<Bool>
+    let onWriteBackPaused: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        deniedDialogs(
+            purgeSheet(
+                invalidateDialogs(
+                    purgeDialogs(
+                        pendingActionDialog(
+                            feedback(content)
+                        )
+                    )
+                )
+            )
+        )
+    }
+
+    /// 缓存清理 / 标记过期的成功反馈与完成弹窗触发
+    private func feedback<C: View>(_ content: C) -> some View {
+        content
+            .sensoryFeedback(.success, trigger: actionsViewModel.didPurge)
+            .sensoryFeedback(.success, trigger: actionsViewModel.didInvalidate)
+            .onChange(of: actionsViewModel.didPurge) {
+                showPurgeDone = true
+            }
+            .onChange(of: actionsViewModel.didInvalidate) {
+                showInvalidateDone = true
+            }
+    }
+
+    /// 开关类操作（Under Attack / 开发模式 / 暂停）的确认弹窗
+    private func pendingActionDialog<C: View>(_ content: C) -> some View {
+        content
+            .confirmationDialog(
+                pendingAction?.title ?? "",
+                isPresented: isPendingActionPresented,
+                titleVisibility: .visible,
+                presenting: pendingAction
+            ) { action in
+                Button(action.confirmLabel) {
+                    Task {
+                        await runPendingAction(action)
+                    }
+                }
+            } message: { action in
+                Text(action.message(zoneName: zoneName))
+            }
+    }
+
+    private func runPendingAction(_ action: PendingZoneAction) async {
+        switch action {
+        case .underAttack(let on): await actionsViewModel.setUnderAttack(on)
+        case .devMode(let on):     await actionsViewModel.setDevMode(on)
+        case .pause(let on):
+            if await actionsViewModel.setPaused(on) {
+                onWriteBackPaused(actionsViewModel.paused)
+            }
+        }
+    }
+
+    /// 清理全部缓存：确认弹窗 + 完成提示
+    private func purgeDialogs<C: View>(_ content: C) -> some View {
+        content
+            .confirmationDialog("清理全部缓存？", isPresented: $showPurgeConfirm, titleVisibility: .visible) {
+                Button("清理", role: .destructive) {
+                    Task { await actionsViewModel.purgeCache() }
+                }
+            } message: {
+                Text("将清空 \(zoneName) 在 Cloudflare 边缘的所有缓存，回源流量会短暂上升。")
+            }
+            .alert("缓存已清理", isPresented: $showPurgeDone) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text("边缘节点将在数秒内完成清理。")
+            }
+    }
+
+    /// 标记过期：确认弹窗 + 完成提示
+    private func invalidateDialogs<C: View>(_ content: C) -> some View {
+        content
+            .confirmationDialog("标记过期", isPresented: $showInvalidateConfirm, titleVisibility: .visible) {
+                Button("标记过期") {
+                    Task { await actionsViewModel.purgeCache(action: .invalidate) }
+                }
+            } message: {
+                Text(String(localized: "将把该域名的全部缓存标记为过期。") + "\n"
+                     + String(localized: "保留缓存但标记为过期，下次请求时向源站校验；内容没变（304）就继续用缓存。需要源站返回 ETag 或 Last-Modified。"))
+            }
+            .alert("已标记为过期", isPresented: $showInvalidateDone) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text("保留缓存但标记为过期，下次请求时向源站校验；内容没变（304）就继续用缓存。需要源站返回 ETag 或 Last-Modified。")
+            }
+    }
+
+    /// 按 URL / 前缀 / 主机 / 标签清理的 Sheet
+    private func purgeSheet<C: View>(_ content: C) -> some View {
+        content
+            .sheet(isPresented: $showPurgeSheet) {
+                PurgeCacheSheet(zoneName: zoneName) { mode, items, action in
+                    switch mode {
+                    case .url:    await actionsViewModel.purgeURLs(items, action: action)
+                    case .prefix: await actionsViewModel.purgePrefixes(items, action: action)
+                    case .host:   await actionsViewModel.purgeHosts(items, action: action)
+                    case .tag:    await actionsViewModel.purgeTags(items, action: action)
+                    }
+                }
+            }
+    }
+
+    /// 权限不足 / 操作失败提示
+    private func deniedDialogs<C: View>(_ content: C) -> some View {
+        content
+            .alert("权限不足", isPresented: $showActionDenied) {
+                if let sessionId = auth.currentSessionId, !deniedScopeHint.isEmpty {
+                    Button("一键重授权") {
+                        let scope = deniedScopeHint
+                        Task { await auth.reauthorize(sessionId: sessionId, additionalScopes: [scope]) }
+                    }
+                }
+                Button("好", role: .cancel) {}
+            } message: {
+                Text("当前授权未包含此操作所需权限（\(deniedScopeHint)）。点「一键重授权」补齐，无需退出登录。")
+            }
+            .alert("操作失败", isPresented: isActionErrorPresented) {
+                apiErrorDocButton(for: actionsViewModel.error)
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(actionsViewModel.error ?? "")
+            }
+    }
 }
 
 // MARK: - 操作区待确认动作
