@@ -66,34 +66,7 @@ struct R2ObjectListView: View {
                     Label("桶设置", systemImage: "gearshape")
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                if viewModel.isUploading {
-                    ProgressView()
-                } else {
-                    Menu {
-                        if canWrite {
-                            Button {
-                                showPhotoPicker = true
-                            } label: {
-                                Label("上传照片或视频", systemImage: "photo")
-                            }
-                            Button {
-                                showFileImporter = true
-                            } label: {
-                                Label("上传文件", systemImage: "doc")
-                            }
-                        } else {
-                            Button {
-                                showDenied = true
-                            } label: {
-                                Label("需要 R2 写权限", systemImage: "lock")
-                            }
-                        }
-                    } label: {
-                        Label("上传", systemImage: "square.and.arrow.up")
-                    }
-                }
-            }
+            uploadToolbarItem
         }
         .photosPicker(isPresented: $showPhotoPicker, selection: $photoItem, matching: .any(of: [.images, .videos]))
         .quickLookPreview($previewURL)
@@ -129,10 +102,7 @@ struct R2ObjectListView: View {
         }
         .confirmationDialog(
             "删除对象",
-            isPresented: .init(
-                get: { objectToDelete != nil },
-                set: { if !$0 { objectToDelete = nil } }
-            ),
+            isPresented: isObjectDeletePresented,
             titleVisibility: .visible
         ) {
             if let object = objectToDelete {
@@ -148,10 +118,7 @@ struct R2ObjectListView: View {
         } message: {
             Text("当前授权未包含 R2 写权限（workers-r2.write）。\n请在设置中退出登录后重新授权以启用此功能。")
         }
-        .alert("出错了", isPresented: .init(
-            get: { viewModel.error != nil && selectedObject == nil },
-            set: { if !$0 { viewModel.error = nil } }
-        )) {
+        .alert("出错了", isPresented: isErrorPresented) {
             apiErrorDocButton(for: viewModel.error)
             Button("好", role: .cancel) {}
         } message: {
@@ -183,6 +150,59 @@ struct R2ObjectListView: View {
                 )
             }
         }
+    }
+
+    // MARK: - body 分组（拆分 143 行 body + 12 个修饰符：Xcode 26.6 类型推断超时风险）
+    /// 上传工具栏项：上传中显示进度，否则显示上传 Menu
+    private var uploadToolbarItem: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            if viewModel.isUploading {
+                ProgressView()
+            } else {
+                uploadMenu
+            }
+        }
+    }
+
+    private var uploadMenu: some View {
+        Menu {
+            if canWrite {
+                Button {
+                    showPhotoPicker = true
+                } label: {
+                    Label("上传照片或视频", systemImage: "photo")
+                }
+                Button {
+                    showFileImporter = true
+                } label: {
+                    Label("上传文件", systemImage: "doc")
+                }
+            } else {
+                Button {
+                    showDenied = true
+                } label: {
+                    Label("需要 R2 写权限", systemImage: "lock")
+                }
+            }
+        } label: {
+            Label("上传", systemImage: "square.and.arrow.up")
+        }
+    }
+
+    /// 删除对象确认弹窗的显示状态（从 confirmationDialog 内嵌 .init 抽出）
+    private var isObjectDeletePresented: Binding<Bool> {
+        Binding<Bool>(
+            get: { objectToDelete != nil },
+            set: { isPresented in if !isPresented { objectToDelete = nil } }
+        )
+    }
+
+    /// 错误提示的显示状态（从 .alert 内嵌 .init 抽出；对象详情打开时不弹）
+    private var isErrorPresented: Binding<Bool> {
+        Binding<Bool>(
+            get: { viewModel.error != nil && selectedObject == nil },
+            set: { isPresented in if !isPresented { viewModel.error = nil } }
+        )
     }
 
     /// 发起复制 / 移动：先过写权限与 300MB 体积守卫，再弹目标 Key 编辑表单
