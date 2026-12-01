@@ -54,54 +54,7 @@ struct SnippetDetailView: View {
             }
             .glassRow()
 
-            // 触发规则
-            Section {
-                if myRules.isEmpty {
-                    Text("未配置触发规则，此 Snippet 不会执行。")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                } else {
-                    ForEach(myRules) { rule in
-                        SnippetRuleRow(
-                            rule: rule,
-                            canWrite: canWrite,
-                            isToggling: viewModel.togglingRuleId == rule.id,
-                            onToggle: { enabled in
-                                Task { await viewModel.setRule(rule, enabled: enabled) }
-                            },
-                            onEdit: {
-                                if canWrite { ruleToEdit = rule } else { showDenied = true }
-                            },
-                            onDenied: { showDenied = true }
-                        )
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) {
-                                if canWrite { ruleToDelete = rule } else { showDenied = true }
-                            } label: {
-                                Label("删除", systemImage: "trash")
-                            }
-                            Button {
-                                if canWrite { ruleToEdit = rule } else { showDenied = true }
-                            } label: {
-                                Label("编辑", systemImage: "pencil")
-                            }
-                            .tint(.orange)
-                        }
-                    }
-                }
-            } header: {
-                HStack {
-                    Text("触发规则")
-                    Spacer()
-                    if canWrite {
-                        Button("添加", systemImage: "plus") { showAddRule = true }
-                            .font(.caption)
-                    }
-                }
-            } footer: {
-                Text("规则用 Cloudflare Rules 表达式匹配请求，满足时运行此 Snippet。点按规则可编辑。")
-            }
-            .glassRow()
+            snippetRulesSection
 
             // 危险操作
             if canWrite {
@@ -138,10 +91,7 @@ struct SnippetDetailView: View {
         }
         .confirmationDialog(
             "删除规则",
-            isPresented: .init(
-                get: { ruleToDelete != nil },
-                set: { if !$0 { ruleToDelete = nil } }
-            ),
+            isPresented: isRuleDeletePresented,
             titleVisibility: .visible
         ) {
             if let rule = ruleToDelete {
@@ -171,15 +121,80 @@ struct SnippetDetailView: View {
         } message: {
             Text("当前授权未包含 Snippets 编辑权限（snippets.write）。")
         }
-        .alert("出错了", isPresented: .init(
-            get: { viewModel.error != nil && !showEditor && !showAddRule && ruleToEdit == nil },
-            set: { if !$0 { viewModel.error = nil } }
-        )) {
+        .alert("出错了", isPresented: isErrorPresented) {
             apiErrorDocButton(for: viewModel.error)
             Button("好", role: .cancel) {}
         } message: {
             Text(viewModel.error ?? "")
         }
+    }
+
+    // MARK: - body 分组（拆分 152 行 body：Xcode 26.6 类型推断超时风险）
+    @ViewBuilder private var snippetRulesSection: some View {
+// 触发规则
+Section {
+    if myRules.isEmpty {
+        Text("未配置触发规则，此 Snippet 不会执行。")
+            .font(.footnote)
+            .foregroundStyle(.orange)
+    } else {
+        ForEach(myRules) { rule in
+            SnippetRuleRow(
+                rule: rule,
+                canWrite: canWrite,
+                isToggling: viewModel.togglingRuleId == rule.id,
+                onToggle: { enabled in
+                    Task { await viewModel.setRule(rule, enabled: enabled) }
+                },
+                onEdit: {
+                    if canWrite { ruleToEdit = rule } else { showDenied = true }
+                },
+                onDenied: { showDenied = true }
+            )
+            .swipeActions(edge: .trailing) {
+                Button(role: .destructive) {
+                    if canWrite { ruleToDelete = rule } else { showDenied = true }
+                } label: {
+                    Label("删除", systemImage: "trash")
+                }
+                Button {
+                    if canWrite { ruleToEdit = rule } else { showDenied = true }
+                } label: {
+                    Label("编辑", systemImage: "pencil")
+                }
+                .tint(.orange)
+            }
+        }
+    }
+} header: {
+    HStack {
+        Text("触发规则")
+        Spacer()
+        if canWrite {
+            Button("添加", systemImage: "plus") { showAddRule = true }
+                .font(.caption)
+        }
+    }
+} footer: {
+    Text("规则用 Cloudflare Rules 表达式匹配请求，满足时运行此 Snippet。点按规则可编辑。")
+}
+.glassRow()
+    }
+
+    /// 删除规则确认弹窗的显示状态（从 confirmationDialog 内嵌 .init 抽出）
+    private var isRuleDeletePresented: Binding<Bool> {
+        Binding<Bool>(
+            get: { ruleToDelete != nil },
+            set: { isPresented in if !isPresented { ruleToDelete = nil } }
+        )
+    }
+
+    /// 错误提示的显示状态（从 .alert 内嵌 .init 抽出；编辑器打开时不弹）
+    private var isErrorPresented: Binding<Bool> {
+        Binding<Bool>(
+            get: { viewModel.error != nil && !showEditor && !showAddRule && ruleToEdit == nil },
+            set: { isPresented in if !isPresented { viewModel.error = nil } }
+        )
     }
 
     private func loadCode() async {
