@@ -27,6 +27,69 @@ struct WAFRuleListView: View {
 
     private var canWrite: Bool { auth.hasScope("zone-waf.write") }
 
+    // MARK: - body 分组（拆分 125 行 body：Xcode 26.6 类型推断超时风险）
+    @ViewBuilder private var rulesList: some View {
+    List {
+        Section {
+            ForEach(filteredRules) { rule in
+                WAFRuleRow(
+                    rule: rule,
+                    canWrite: canWrite,
+                    isToggling: viewModel.togglingRuleId == rule.id,
+                    onToggle: { enabled in
+                        Task { await viewModel.toggle(rule: rule, enabled: enabled) }
+                    },
+                    onDenied: { showDenied = true }
+                )
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard canWrite else { return }
+                    // skip 等带额外参数的动作不在表单支持范围，改动会丢参数
+                    if WAFRuleAction(rawValue: rule.action ?? "") != nil {
+                        editingRule = rule
+                    } else {
+                        showUnsupportedEdit = true
+                    }
+                }
+                .swipeActions(edge: .trailing) {
+                    Button(role: .destructive) {
+                        if canWrite {
+                            ruleToDelete = rule
+                        } else {
+                            showDenied = true
+                        }
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                }
+            }
+        } footer: {
+            Text(canWrite
+                 ? String(localized: "规则按从上到下的顺序执行，点按可编辑，左滑可删除。")
+                 : String(localized: "当前授权仅限读取（zone-waf.read），无法修改规则。"))
+        }
+        .glassRow()
+    }
+    .scrollContentBackground(.hidden)
+    .refreshable { await detachedRefresh { await viewModel.load() } }
+    }
+
+    /// 删除规则确认弹窗的显示状态（从 confirmationDialog 内嵌 .init 抽出）
+    private var isRuleDeletePresented: Binding<Bool> {
+        Binding<Bool>(
+            get: { ruleToDelete != nil },
+            set: { isPresented in if !isPresented { ruleToDelete = nil } }
+        )
+    }
+
+    /// 错误提示的显示状态（从 .alert 内嵌 .init 抽出；表单打开时不弹）
+    private var isErrorPresented: Binding<Bool> {
+        Binding<Bool>(
+            get: { viewModel.error != nil && !showForm && editingRule == nil },
+            set: { isPresented in if !isPresented { viewModel.error = nil } }
+        )
+    }
+
     private var filteredRules: [WAFRule] {
         guard !searchText.isEmpty else { return viewModel.rules }
         return viewModel.rules.filter { rule in
@@ -58,49 +121,7 @@ struct WAFRuleListView: View {
             } else if filteredRules.isEmpty {
                 ContentUnavailableView.search(text: searchText)
             } else {
-                List {
-                    Section {
-                        ForEach(filteredRules) { rule in
-                            WAFRuleRow(
-                                rule: rule,
-                                canWrite: canWrite,
-                                isToggling: viewModel.togglingRuleId == rule.id,
-                                onToggle: { enabled in
-                                    Task { await viewModel.toggle(rule: rule, enabled: enabled) }
-                                },
-                                onDenied: { showDenied = true }
-                            )
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                guard canWrite else { return }
-                                // skip 等带额外参数的动作不在表单支持范围，改动会丢参数
-                                if WAFRuleAction(rawValue: rule.action ?? "") != nil {
-                                    editingRule = rule
-                                } else {
-                                    showUnsupportedEdit = true
-                                }
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) {
-                                    if canWrite {
-                                        ruleToDelete = rule
-                                    } else {
-                                        showDenied = true
-                                    }
-                                } label: {
-                                    Label("删除", systemImage: "trash")
-                                }
-                            }
-                        }
-                    } footer: {
-                        Text(canWrite
-                             ? String(localized: "规则按从上到下的顺序执行，点按可编辑，左滑可删除。")
-                             : String(localized: "当前授权仅限读取（zone-waf.read），无法修改规则。"))
-                    }
-                    .glassRow()
-                }
-                .scrollContentBackground(.hidden)
-                .refreshable { await detachedRefresh { await viewModel.load() } }
+                rulesList
             }
         }
         .background { SkyBackground() }
@@ -127,10 +148,7 @@ struct WAFRuleListView: View {
         .task { await viewModel.load() }
         .confirmationDialog(
             "删除规则",
-            isPresented: .init(
-                get: { ruleToDelete != nil },
-                set: { if !$0 { ruleToDelete = nil } }
-            ),
+            isPresented: isRuleDeletePresented,
             titleVisibility: .visible
         ) {
             if let rule = ruleToDelete {
@@ -151,10 +169,7 @@ struct WAFRuleListView: View {
         } message: {
             Text("当前授权未包含 WAF 编辑权限（zone-waf.write）。\n请在设置中退出登录后重新授权以启用此功能。")
         }
-        .alert("出错了", isPresented: .init(
-            get: { viewModel.error != nil && !showForm && editingRule == nil },
-            set: { if !$0 { viewModel.error = nil } }
-        )) {
+        .alert("出错了", isPresented: isErrorPresented) {
             apiErrorDocButton(for: viewModel.error)
             Button("好", role: .cancel) {}
         } message: {
