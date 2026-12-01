@@ -200,11 +200,7 @@ struct ZonePhaseRulesListView: View {
                 ContentUnavailableView {
                     Label(String(localized: "没有\(phase.title)"), systemImage: phase.systemImage)
                 } description: {
-                    Text(!phase.supportsEditor
-                         ? String(localized: "此域名还没有这类规则，可在 Cloudflare 控制台创建。")
-                         : canWrite
-                         ? String(localized: "此域名还没有这类规则。点右上角 + 创建第一条。")
-                         : String(localized: "此域名还没有这类规则。当前授权仅限读取（\(phase.readScope)），无法创建。"))
+                    Text(emptyStateDescription)
                 } actions: {
                     if canEditRules {
                         Button("添加规则") { editorTarget = ZoneRuleEditorTarget(rule: nil) }
@@ -214,40 +210,7 @@ struct ZonePhaseRulesListView: View {
                     }
                 }
             } else {
-                List {
-                    Section {
-                        ForEach(viewModel.rules) { rule in
-                            row(rule)
-                                .swipeActions(edge: .leading) {
-                                    if canWrite {
-                                        Button {
-                                            Task { await viewModel.setEnabled(rule, enabled: !(rule.enabled ?? true)) }
-                                        } label: {
-                                            Label(rule.enabled == false ? String(localized: "启用") : String(localized: "停用"),
-                                                  systemImage: rule.enabled == false ? "play" : "pause")
-                                        }
-                                        .tint(.orange)
-                                    }
-                                }
-                                .swipeActions(edge: .trailing) {
-                                    Button(role: .destructive) {
-                                        if canWrite { ruleToDelete = rule } else { showDenied = true }
-                                    } label: {
-                                        Label("删除", systemImage: "trash")
-                                    }
-                                }
-                        }
-                    } footer: {
-                        Text(!canWrite
-                             ? String(localized: "当前授权仅限读取（\(phase.readScope)），无法修改规则。")
-                             : phase.supportsEditor
-                             ? String(localized: "规则按从上到下顺序执行；点按编辑，左滑启停，右滑删除。")
-                             : String(localized: "规则按从上到下顺序执行；点按查看，左滑启停，右滑删除。"))
-                    }
-                    .glassRow()
-                }
-                .scrollContentBackground(.hidden)
-                .refreshable { await detachedRefresh { await viewModel.load() } }
+                rulesList
             }
         }
         .background { SkyBackground() }
@@ -272,7 +235,7 @@ struct ZonePhaseRulesListView: View {
         }
         .confirmationDialog(
             "删除规则",
-            isPresented: .init(get: { ruleToDelete != nil }, set: { if !$0 { ruleToDelete = nil } }),
+            isPresented: isRuleDeletePresented,
             titleVisibility: .visible
         ) {
             if let rule = ruleToDelete {
@@ -293,15 +256,84 @@ struct ZonePhaseRulesListView: View {
         } message: {
             Text("当前授权未包含此规则的编辑权限（\(phase.writeScope)）。点「一键重授权」补齐，无需退出登录。")
         }
-        .alert("出错了", isPresented: .init(
-            get: { viewModel.error != nil },
-            set: { if !$0 { viewModel.error = nil } }
-        )) {
+        .alert("出错了", isPresented: isErrorPresented) {
             apiErrorDocButton(for: viewModel.error)
             Button("好", role: .cancel) {}
         } message: {
             Text(viewModel.error ?? "")
         }
+    }
+
+    // MARK: - body 分组（拆分 111 行 body：Xcode 26.6 类型推断超时风险）
+    /// 空状态文案：三层嵌套三元先算成 String，避免 ContentUnavailableView 内嵌推断超时
+    private var emptyStateDescription: String {
+        if !phase.supportsEditor {
+            return String(localized: "此域名还没有这类规则，可在 Cloudflare 控制台创建。")
+        }
+        if canWrite {
+            return String(localized: "此域名还没有这类规则。点右上角 + 创建第一条。")
+        }
+        return String(localized: "此域名还没有这类规则。当前授权仅限读取（\(phase.readScope)），无法创建。")
+    }
+
+    /// 规则列表底部说明：三层嵌套三元先算成 String
+    private var rulesFooterText: String {
+        if !canWrite {
+            return String(localized: "当前授权仅限读取（\(phase.readScope)），无法修改规则。")
+        }
+        if phase.supportsEditor {
+            return String(localized: "规则按从上到下顺序执行；点按编辑，左滑启停，右滑删除。")
+        }
+        return String(localized: "规则按从上到下顺序执行；点按查看，左滑启停，右滑删除。")
+    }
+
+    @ViewBuilder private var rulesList: some View {
+    List {
+        Section {
+            ForEach(viewModel.rules) { rule in
+                row(rule)
+                    .swipeActions(edge: .leading) {
+                        if canWrite {
+                            Button {
+                                Task { await viewModel.setEnabled(rule, enabled: !(rule.enabled ?? true)) }
+                            } label: {
+                                Label(rule.enabled == false ? String(localized: "启用") : String(localized: "停用"),
+                                      systemImage: rule.enabled == false ? "play" : "pause")
+                            }
+                            .tint(.orange)
+                        }
+                    }
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) {
+                            if canWrite { ruleToDelete = rule } else { showDenied = true }
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                    }
+            }
+        } footer: {
+            Text(rulesFooterText)
+        }
+        .glassRow()
+    }
+    .scrollContentBackground(.hidden)
+    .refreshable { await detachedRefresh { await viewModel.load() } }
+    }
+
+    /// 删除规则确认弹窗的显示状态（从 confirmationDialog 内嵌 .init 抽出）
+    private var isRuleDeletePresented: Binding<Bool> {
+        Binding<Bool>(
+            get: { ruleToDelete != nil },
+            set: { isPresented in if !isPresented { ruleToDelete = nil } }
+        )
+    }
+
+    /// 错误提示的显示状态（从 .alert 内嵌 .init 抽出）
+    private var isErrorPresented: Binding<Bool> {
+        Binding<Bool>(
+            get: { viewModel.error != nil },
+            set: { isPresented in if !isPresented { viewModel.error = nil } }
+        )
     }
 
     private func row(_ rule: ZoneRule) -> some View {
@@ -420,6 +452,21 @@ struct PageRulesListView: View {
 
     private var canWrite: Bool { auth.hasScope("page-rules.write") }
 
+    /// 删除规则确认弹窗 / 错误提示的显示状态（从内嵌 .init 抽出，同 ZonePhaseRulesListView）
+    private var isRuleDeletePresented: Binding<Bool> {
+        Binding<Bool>(
+            get: { ruleToDelete != nil },
+            set: { isPresented in if !isPresented { ruleToDelete = nil } }
+        )
+    }
+
+    private var isErrorPresented: Binding<Bool> {
+        Binding<Bool>(
+            get: { viewModel.error != nil },
+            set: { isPresented in if !isPresented { viewModel.error = nil } }
+        )
+    }
+
     var body: some View {
         Group {
             if viewModel.isLoading && !viewModel.loaded {
@@ -487,7 +534,7 @@ struct PageRulesListView: View {
         .sensoryFeedback(.success, trigger: viewModel.didMutate)
         .confirmationDialog(
             "删除规则",
-            isPresented: .init(get: { ruleToDelete != nil }, set: { if !$0 { ruleToDelete = nil } }),
+            isPresented: isRuleDeletePresented,
             titleVisibility: .visible
         ) {
             if let rule = ruleToDelete {
@@ -508,10 +555,7 @@ struct PageRulesListView: View {
         } message: {
             Text("当前授权未包含 Page Rules 编辑权限（page-rules.write）。点「一键重授权」补齐，无需退出登录。")
         }
-        .alert("出错了", isPresented: .init(
-            get: { viewModel.error != nil },
-            set: { if !$0 { viewModel.error = nil } }
-        )) {
+        .alert("出错了", isPresented: isErrorPresented) {
             apiErrorDocButton(for: viewModel.error)
             Button("好", role: .cancel) {}
         } message: {
@@ -534,6 +578,14 @@ struct URLNormalizationView: View {
     }
 
     private var canWrite: Bool { auth.hasScope("config-settings.write") }
+
+    /// 错误提示的显示状态（从 .alert 内嵌 .init 抽出）
+    private var isErrorPresented: Binding<Bool> {
+        Binding<Bool>(
+            get: { viewModel.error != nil },
+            set: { isPresented in if !isPresented { viewModel.error = nil } }
+        )
+    }
 
     var body: some View {
         List {
@@ -574,10 +626,7 @@ struct URLNormalizationView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await viewModel.load() }
         .sensoryFeedback(.success, trigger: viewModel.didMutate)
-        .alert("出错了", isPresented: .init(
-            get: { viewModel.error != nil },
-            set: { if !$0 { viewModel.error = nil } }
-        )) {
+        .alert("出错了", isPresented: isErrorPresented) {
             apiErrorDocButton(for: viewModel.error)
             Button("好", role: .cancel) {}
         } message: {
