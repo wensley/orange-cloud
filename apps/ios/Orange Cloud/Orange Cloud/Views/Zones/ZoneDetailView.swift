@@ -88,6 +88,88 @@ struct ZoneDetailView: View {
         )
     }
 
+    /// 待确认操作的显示状态（从 confirmationDialog 内嵌 .init 抽出，同 :692 原因）
+    private var isPendingActionPresented: Binding<Bool> {
+        Binding<Bool>(
+            get: { pendingAction != nil },
+            set: { isPresented in
+                if !isPresented { pendingAction = nil }
+            }
+        )
+    }
+
+    /// 置顶按钮：标题/图标先算成 String，避免 .toolbar 里三元 + String(localized:) 嵌套
+    /// 导致 :181 ToolbarItem 类型推断超时
+    private var pinTitle: String {
+        isPinned ? String(localized: "取消固定") : String(localized: "固定到首页")
+    }
+
+    private var pinIcon: String { isPinned ? "pin.fill" : "pin" }
+
+    private var pinButton: some View {
+        Button(pinTitle, systemImage: pinIcon) {
+            togglePin()
+        }
+        .contentTransition(.symbolEffect(.replace))
+    }
+
+    /// 置顶以 PinnedResourceStore 为准（跨资源类型统一）；同时把旧的
+    /// CachedZone.pinned 字段镜像写回，老数据/其它入口读它时不至于分裂。
+    private func togglePin() {
+        let nowPinned = pinnedStore.toggle(
+            PinnedResource(type: .zone, resourceId: zone.id),
+            accountId: zone.accountId
+        )
+        withAnimation(.smooth) {
+            zone.pinned = nowPinned
+        }
+        SafeCache.perform("pin 状态保存") { try modelContext.save() }
+    }
+
+    /// 入页加载：原来是三个并行的 .task，合并成一个顺序任务以拆分 body 的修饰链。
+    /// 各组加载互不依赖，顺序执行只影响入页速度，不影响结果。
+    private func loadInitialData() async {
+        if canReadSettings {
+            await actionsViewModel.loadSettings()
+            await actionsViewModel.loadAISettings()
+        }
+        if canReadBots {
+            await actionsViewModel.loadBotConfig()
+        }
+        if canReadPrecursor {
+            await actionsViewModel.loadPrecursor()
+        }
+        // 暂停态只需 zone.read（登录必备），与上面的 settings 权限无关：
+        // 进页用 API 校准一次，纠正列表缓存里过期的暂停态
+        await syncPausedFromAPI()
+        // 该 zone 尚未统计过记录数（前 50 个之外 / Dashboard 未加载完就进来）：
+        // 入页轻量拉一次 total_count 回写缓存，首屏不显示 0 条
+        if zone.dnsRecordCount == nil, records.isEmpty, auth.hasScope("dns.read"),
+           let count = try? await session.dnsService.recordCount(zoneId: zone.id) {
+            zone.dnsRecordCount = count
+            SafeCache.perform("dnsRecordCount 保存") { try modelContext.save() }
+        }
+    }
+
+    /// 下拉刷新：与 loadInitialData 相同的加载组，另加分析区刷新
+    private func refreshZoneData() async {
+        if auth.hasScope("analytics.read") {
+            await analyticsViewModel.refresh()
+            await trafficDetailsViewModel.refresh(range: analyticsViewModel.selectedRange)
+        }
+        if canReadSettings {
+            await actionsViewModel.loadSettings()
+            await actionsViewModel.loadAISettings()
+        }
+        if canReadBots {
+            await actionsViewModel.loadBotConfig()
+        }
+        if canReadPrecursor {
+            await actionsViewModel.loadPrecursor()
+        }
+        await syncPausedFromAPI()
+    }
+
     /// DNS 记录数：本地已同步过记录用实时缓存计数；否则用 Dashboard/入页回写的
     /// total_count（CachedZone.dnsRecordCount），避免首进详情页默认显示 0 条。
     private var dnsRecordDisplayCount: Int {
@@ -179,74 +261,21 @@ struct ZoneDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                // 置顶以 PinnedResourceStore 为准（跨资源类型统一）；同时把旧的
-                // CachedZone.pinned 字段镜像写回，老数据/其它入口读它时不至于分裂。
-                Button(isPinned ? String(localized: "取消固定") : String(localized: "固定到首页"),
-                       systemImage: isPinned ? "pin.fill" : "pin") {
-                    let nowPinned = pinnedStore.toggle(
-                        PinnedResource(type: .zone, resourceId: zone.id),
-                        accountId: zone.accountId
-                    )
-                    withAnimation(.smooth) {
-                        zone.pinned = nowPinned
-                    }
-                    SafeCache.perform("pin 状态保存") { try modelContext.save() }
-                }
-                .contentTransition(.symbolEffect(.replace))
+                pinButton
             }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: zone.pinned)
         .sensoryFeedback(.success, trigger: actionsViewModel.didPurge)
         .sensoryFeedback(.success, trigger: actionsViewModel.didInvalidate)
         .task {
-            if canReadSettings {
-                await actionsViewModel.loadSettings()
-                await actionsViewModel.loadAISettings()
-            }
-            if canReadBots {
-                await actionsViewModel.loadBotConfig()
-            }
-            if canReadPrecursor {
-                await actionsViewModel.loadPrecursor()
-            }
-        }
-        .task {
-            // 暂停态只需 zone.read（登录必备），与上面的 settings 权限无关：
-            // 进页用 API 校准一次，纠正列表缓存里过期的暂停态
-            await syncPausedFromAPI()
-        }
-        .task {
-            // 该 zone 尚未统计过记录数（前 50 个之外 / Dashboard 未加载完就进来）：
-            // 入页轻量拉一次 total_count 回写缓存，首屏不显示 0 条
-            if zone.dnsRecordCount == nil, records.isEmpty, auth.hasScope("dns.read"),
-               let count = try? await session.dnsService.recordCount(zoneId: zone.id) {
-                zone.dnsRecordCount = count
-                SafeCache.perform("dnsRecordCount 保存") { try modelContext.save() }
-            }
+            await loadInitialData()
         }
         .refreshable {
-            if auth.hasScope("analytics.read") {
-                await analyticsViewModel.refresh()
-                await trafficDetailsViewModel.refresh(range: analyticsViewModel.selectedRange)
-            }
-            if canReadSettings {
-                await actionsViewModel.loadSettings()
-                await actionsViewModel.loadAISettings()
-            }
-            if canReadBots {
-                await actionsViewModel.loadBotConfig()
-            }
-            if canReadPrecursor {
-                await actionsViewModel.loadPrecursor()
-            }
-            await syncPausedFromAPI()
+            await refreshZoneData()
         }
         .confirmationDialog(
             pendingAction?.title ?? "",
-            isPresented: .init(
-                get: { pendingAction != nil },
-                set: { if !$0 { pendingAction = nil } }
-            ),
+            isPresented: isPendingActionPresented,
             titleVisibility: .visible,
             presenting: pendingAction
         ) { action in
