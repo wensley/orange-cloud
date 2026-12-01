@@ -73,6 +73,21 @@ struct ZoneDetailView: View {
     /// 暂停 / 恢复走 zone 本身，权限与 zone-settings 那条链路无关
     private var canEditZone: Bool { auth.hasScope("zone.write") }
 
+    /// 操作失败提示框的显示状态（从 .alert 内嵌表达式抽出：Xcode 26.6 的 Swift 编译器
+    /// 对内嵌 Binding(get:set:) 无法在合理时间内完成类型推断，见 ZoneDetailView.swift:692）
+    private var isActionErrorPresented: Binding<Bool> {
+        Binding<Bool>(
+            get: {
+                actionsViewModel.error != nil
+            },
+            set: { isPresented in
+                if !isPresented {
+                    actionsViewModel.error = nil
+                }
+            }
+        )
+    }
+
     /// DNS 记录数：本地已同步过记录用实时缓存计数；否则用 Dashboard/入页回写的
     /// total_count（CachedZone.dnsRecordCount），避免首进详情页默认显示 0 条。
     private var dnsRecordDisplayCount: Int {
@@ -687,10 +702,7 @@ struct ZoneDetailView: View {
         } message: {
             Text("当前授权未包含此操作所需权限（\(deniedScopeHint)）。点「一键重授权」补齐，无需退出登录。")
         }
-        .alert("操作失败", isPresented: .init(
-            get: { actionsViewModel.error != nil },
-            set: { if !$0 { actionsViewModel.error = nil } }
-        )) {
+        .alert("操作失败", isPresented: isActionErrorPresented) {
             apiErrorDocButton(for: actionsViewModel.error)
             Button("好", role: .cancel) {}
         } message: {
