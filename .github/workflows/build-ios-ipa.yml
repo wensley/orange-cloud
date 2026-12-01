@@ -1,0 +1,67 @@
+name: Build iOS IPA (unsigned)
+
+on:
+  workflow_dispatch:
+    inputs:
+      oauth_client_id:
+        description: "自建 Cloudflare OAuth Client ID（留空则用代码里原有的）"
+        required: false
+        default: ""
+      oauth_redirect_uri:
+        description: "自建回调中转地址，如 https://your.domain/oauth/callback（留空则用原有的）"
+        required: false
+        default: ""
+
+jobs:
+  build:
+    # 如果 macos-26 不可用，可改成 macos-15（需其镜像里带 Xcode 26）
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode 26
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          echo "Using $XC"
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+
+      - name: Override OAuth config (optional)
+        env:
+          CID: ${{ inputs.oauth_client_id }}
+          RURI: ${{ inputs.oauth_redirect_uri }}
+        run: |
+          F="apps/ios/Orange Cloud/Orange Cloud/Core/Auth/OAuthConfig.swift"
+          if [ -n "$CID" ]; then
+            perl -pi -e 's/(static let clientID = ")[^"]*(")/$1$ENV{CID}$2/' "$F"
+          fi
+          if [ -n "$RURI" ]; then
+            perl -pi -e 's|(^\s*static let redirectURI = ")[^"]*(")|$1$ENV{RURI}$2|' "$F"
+          fi
+          grep -n "clientID\|redirectURI" "$F"
+
+      - name: Archive (no code signing, all Pro features unlocked)
+        working-directory: apps/ios/Orange Cloud
+        run: |
+          xcodebuild archive \
+            -project "Orange Cloud.xcodeproj" \
+            -scheme "Orange Cloud" \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/OrangeCloud.xcarchive" \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) OPENSOURCE_UNLOCKED'
+
+      - name: Package IPA
+        run: |
+          mkdir -p out/Payload
+          cp -R "$RUNNER_TEMP"/OrangeCloud.xcarchive/Products/Applications/*.app out/Payload/
+          cd out && zip -qr OrangeCloud-unsigned.ipa Payload && rm -rf Payload
+          ls -lh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OrangeCloud-unsigned-ipa
+          path: out/OrangeCloud-unsigned.ipa
