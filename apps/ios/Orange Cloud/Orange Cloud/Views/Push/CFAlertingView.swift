@@ -13,6 +13,7 @@ struct CFAlertingView: View {
 
     @Environment(AuthManager.self) private var auth
     @State private var vm: CFAlertingViewModel?
+    @State private var customWebhookText = PushConfig.customWebhookURL
 
     var body: some View {
         Group {
@@ -49,6 +50,7 @@ struct CFAlertingView: View {
         ScrollView {
             VStack(spacing: OCLayout.islandGap) {
                 if vm.accounts.count > 1 { accountPicker(vm) }
+                customWebhookField
                 webhookStatus(vm)
 
                 if vm.isLoading && vm.groups.isEmpty {
@@ -88,6 +90,31 @@ struct CFAlertingView: View {
             .glassIsland()
         }
         .tint(.ocOrange)
+    }
+
+    private var customWebhookField: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("自定义 Webhook 地址")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            TextField("留空则用推送端点 /cf", text: $customWebhookText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+                .font(.callout.monospaced())
+                .onChange(of: customWebhookText) { saveCustomWebhook() }
+                .onSubmit { saveCustomWebhook() }
+            Text("填自建中继地址（如 Bark 中继 https://bark-relay.ailaodao.workers.dev/cf），告警就发到那里；留空则用默认推送端点。改地址后，已开启的告警仍指向旧地址，需关闭重开。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .padding(OCLayout.islandPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassIsland()
+    }
+
+    private func saveCustomWebhook() {
+        PushConfig.customWebhookURL = customWebhookText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func webhookStatus(_ vm: CFAlertingViewModel) -> some View {

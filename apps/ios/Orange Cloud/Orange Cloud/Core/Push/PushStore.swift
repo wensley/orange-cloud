@@ -108,4 +108,16 @@ nonisolated enum PushConfig {
         guard let key = deviceKey else { return nil }
         return "\(serverURL)/\(key)"
     }
+
+    /// 自定义 CF webhook 地址（CF 告警 → 自定义 Webhook 地址）：填了就用它代替端点 /cf，
+    /// 例如自建 Bark 中继 https://bark-relay.ailaodao.workers.dev/cf；留空则用默认端点。
+    private static let webhookKey = "cf.webhookURL"
+
+    static var customWebhookURL: String {
+        get { defaults()?.string(forKey: webhookKey) ?? "" }
+        set {
+            if newValue.isEmpty { defaults()?.removeObject(forKey: webhookKey) }
+            else { defaults()?.set(newValue, forKey: webhookKey) }
+        }
+    }
 }

@@ -30,8 +30,12 @@ final class CFAlertingViewModel {
         self.endpointURL = endpointURL
     }
 
-    /// CF webhook 投递目标 = 端点的 /cf（中继把 CF 的 name/text 转成推送）
-    var cfWebhookURL: String { "\(endpointURL)/cf" }
+    /// CF webhook 投递目标：用户填了自定义地址就用它（例如 Bark 中继），
+    /// 否则用端点的 /cf。匹配已有 webhook 与新建 webhook 都走这里。
+    var cfWebhookURL: String {
+        let custom = PushConfig.customWebhookURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return custom.isEmpty ? "\(endpointURL)/cf" : custom
+    }
 
     private var service: AlertingService { AlertingService(client: CFAPIClient(authManager: auth)) }
     private var accountService: AccountService { AccountService(client: CFAPIClient(authManager: auth)) }
