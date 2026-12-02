@@ -39,6 +39,7 @@ class CFAlertingViewModel @Inject constructor(
     private val hasScope = authRepository.hasScope(Scopes.NOTIFICATIONS_READ)
     private var endpoint: String? = null
     private var pushWebhookId: String? = null
+    private var ourWebhookIds: Set<String> = emptySet()
     private var accountId: String? = null
 
     private val _uiState = MutableStateFlow(AlertingUiState(missingScope = !hasScope, isLoading = hasScope))
@@ -67,8 +68,16 @@ class CFAlertingViewModel @Inject constructor(
                 accountId = acc
                 val available = repository.availableAlerts(acc)
                 val hooks = repository.webhooks(acc)
-                pushWebhookId = hooks.firstOrNull { it.url == cfWebhookUrl() }?.id
                 val policies = repository.policies(acc)
+                // Cloudflare 返回的投递目标 URL 是打码的（只剩域名 + /...），按 URL 精确匹配
+                // 永远找不到目标，开关状态就永远全灭，还会每次重复建目标。
+                // 改为以策略为准：本 App 创建的 "OC: ..." 策略所指的 webhook 就是推送目标；
+                // 没有这类策略时，再按名字 "Orange Cloud Push" 找目标。
+                val ocPolicies = policies.filter { (it.name ?: "").startsWith("OC: ") }
+                ourWebhookIds = ocPolicies.flatMap { p -> p.mechanisms?.webhooks?.map { it.id } ?: emptyList() }.toSet()
+                pushWebhookId = ocPolicies.firstNotNullOfOrNull { p -> p.mechanisms?.webhooks?.firstOrNull()?.id }
+                    ?: hooks.firstOrNull { it.name == "Orange Cloud Push" }?.id
+                pushWebhookId?.let { ourWebhookIds = ourWebhookIds + it }
                 val groups = available.entries.map { AlertGroup(it.key, it.value) }.sortedBy { it.category }
                 _uiState.update {
                     it.copy(isLoading = false, groups = groups, enabledTypes = enabledTypesOf(policies))
@@ -86,7 +95,8 @@ class CFAlertingViewModel @Inject constructor(
             try {
                 val current = repository.policies(acc)
                 val existing = current.firstOrNull { p ->
-                    p.alertType == alert.type && p.mechanisms?.webhooks?.any { it.id == pushWebhookId } == true
+                    p.alertType == alert.type && (p.name ?: "").startsWith("OC: ") &&
+                        p.mechanisms?.webhooks?.any { ourWebhookIds.contains(it.id) } == true
                 }
                 if (existing != null) {
                     repository.deletePolicy(acc, existing.id)
@@ -106,9 +116,10 @@ class CFAlertingViewModel @Inject constructor(
     private fun cfWebhookUrl(): String = "$endpoint/cf"
 
     private fun enabledTypesOf(policies: List<CFAlertPolicy>): Set<String> {
-        val webhookId = pushWebhookId ?: return emptySet()
+        if (ourWebhookIds.isEmpty()) return emptySet()
         return policies
-            .filter { p -> p.mechanisms?.webhooks?.any { it.id == webhookId } == true }
+            .filter { p -> (p.name ?: "").startsWith("OC: ") &&
+                p.mechanisms?.webhooks?.any { ourWebhookIds.contains(it.id) } == true }
             .mapNotNull { it.alertType }
             .toSet()
     }

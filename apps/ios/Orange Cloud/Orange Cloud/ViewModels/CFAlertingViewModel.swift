@@ -21,6 +21,8 @@ final class CFAlertingViewModel {
     private(set) var groups: [(category: String, alerts: [CFAvailableAlert])] = []
     private(set) var policies: [CFAlertPolicy] = []
     private(set) var pushWebhookId: String?
+    /// 本 App 创建的策略（名字 "OC: ..."）所指的 webhook id 集合。
+    private var ourWebhookIds: Set<String> = []
     var isLoading = false
     var error: String?
     var busyAlertType: String?
@@ -62,7 +64,16 @@ final class CFAlertingViewModel {
             guard accountId == selectedAccountId else { return }
             groups = available.map { (category: $0.key, alerts: $0.value) }.sorted { $0.category < $1.category }
             policies = pols
-            pushWebhookId = hooks.first(where: { $0.url == cfWebhookURL })?.id
+            // Cloudflare 返回的投递目标 URL 是打码的（只剩域名 + /...），
+            // 按 URL 精确匹配永远找不到目标，开关状态就永远全灭，
+            // 而且每次开告警都会重复建目标（之前因此攒出 4 个直连 Bark 的重复目标）。
+            // 改为以策略为准：本 App 创建的 "OC: ..." 策略所指的 webhook 就是推送目标；
+            // 没有这类策略时，再按名字 "Orange Cloud Push" 找目标。
+            let ocPolicies = pols.filter { ($0.name ?? "").hasPrefix("OC: ") }
+            ourWebhookIds = Set(ocPolicies.flatMap { $0.mechanisms?.webhooks?.map(\.id) ?? [] })
+            pushWebhookId = ocPolicies.compactMap { $0.mechanisms?.webhooks?.first?.id }.first
+                ?? hooks.first(where: { $0.name == "Orange Cloud Push" })?.id
+            if let id = pushWebhookId { ourWebhookIds.insert(id) }
         } catch {
             guard !error.isCancellation else { return }
             self.error = error.localizedDescription
@@ -76,21 +87,29 @@ final class CFAlertingViewModel {
         groups = []
         policies = []
         pushWebhookId = nil
+        ourWebhookIds = []
         Task { await load() }
     }
 
     /// 该告警类型是否已有指向我们 webhook 的策略
     func policy(for alertType: String) -> CFAlertPolicy? {
         policies.first {
-            $0.alertType == alertType && ($0.mechanisms?.webhooks?.contains { $0.id == pushWebhookId } ?? false)
+            $0.alertType == alertType
+            && ($0.name ?? "").hasPrefix("OC: ")
+            && ($0.mechanisms?.webhooks?.contains { ourWebhookIds.contains($0.id) } ?? false)
         }
     }
 
     /// 确保有指向端点的 webhook destination，返回其 id
     private func ensureWebhook(accountId: String) async throws -> String {
-        if let id = pushWebhookId { return id }
+        // 目标若是按旧地址建的（改过自定义地址后），不能复用，否则告警仍发往旧地址；
+        // 本地没有创建记录（老版本建的目标）时默认当作当前地址建的。
+        let createdWith = PushConfig.webhookCreatedWithURL
+        if let id = pushWebhookId, createdWith.isEmpty || createdWith == cfWebhookURL { return id }
         let id = try await service.createWebhook(accountId: accountId, name: "Orange Cloud Push", url: cfWebhookURL)
         pushWebhookId = id
+        ourWebhookIds.insert(id)
+        PushConfig.webhookCreatedWithURL = cfWebhookURL
         return id
     }
 

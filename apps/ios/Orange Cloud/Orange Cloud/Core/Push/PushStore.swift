@@ -120,4 +120,17 @@ nonisolated enum PushConfig {
             else { defaults()?.set(newValue, forKey: webhookKey) }
         }
     }
+
+    /// 当前 "Orange Cloud Push" 投递目标创建时用的 webhook 地址。
+    /// Cloudflare 返回的投递目标 URL 是打码的（只剩域名 + /...），没法靠比对 URL
+    /// 判断已有目标是不是当前地址，所以用这个本地记录来判断目标是否过期。
+    private static let webhookCreatedWithKey = "cf.webhookURL.createdWith"
+
+    static var webhookCreatedWithURL: String {
+        get { defaults()?.string(forKey: webhookCreatedWithKey) ?? "" }
+        set {
+            if newValue.isEmpty { defaults()?.removeObject(forKey: webhookCreatedWithKey) }
+            else { defaults()?.set(newValue, forKey: webhookCreatedWithKey) }
+        }
+    }
 }

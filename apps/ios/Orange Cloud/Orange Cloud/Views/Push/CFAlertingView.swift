@@ -175,14 +175,12 @@ struct CFAlertingView: View {
             if vm.busyAlertType == alert.type {
                 ProgressView()
             } else {
-                Button {
-                    Task { await vm.toggle(alertType: alert.type, displayName: alert.label) }
-                } label: {
-                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                        .font(.title3)
-                        .foregroundStyle(on ? Color.ocOrange : Color.secondary)
-                }
-                .buttonStyle(.plain)
+                Toggle("", isOn: Binding(
+                    get: { on },
+                    set: { _ in Task { await vm.toggle(alertType: alert.type, displayName: alert.label) } }
+                ))
+                .labelsHidden()
+                .tint(Color.ocOrange)
             }
         }
         .padding(.horizontal, OCLayout.islandPadding)
