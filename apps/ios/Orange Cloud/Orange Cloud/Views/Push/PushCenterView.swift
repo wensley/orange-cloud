@@ -21,9 +21,12 @@ struct PushCenterView: View {
                 if let endpoint = vm.registrar.endpointURL {
                     endpointIsland(endpoint)
                     e2eIsland
-                    if auth.isLoggedIn {
-                        cfAlertingIsland(endpoint)
-                    }
+                }
+                // CF 告警入口不能挂在端点下面：端点注册失败时 endpoint 为 nil
+                //（无签名包上必定失败），告警页和自定义 Webhook 地址就永远进不去。
+                // 端点为空时传 ""，告警页靠自定义 Webhook 地址接线。
+                if auth.isLoggedIn {
+                    cfAlertingIsland(vm.registrar.endpointURL ?? "")
                 }
                 inboxSection
             }

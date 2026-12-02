@@ -31,10 +31,12 @@ final class CFAlertingViewModel {
     }
 
     /// CF webhook 投递目标：用户填了自定义地址就用它（例如 Bark 中继），
-    /// 否则用端点的 /cf。匹配已有 webhook 与新建 webhook 都走这里。
+    /// 否则用端点的 /cf；端点也没有时返回 ""（未填自定义地址前无法接线）。
+    /// 匹配已有 webhook 与新建 webhook 都走这里。
     var cfWebhookURL: String {
         let custom = PushConfig.customWebhookURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        return custom.isEmpty ? "\(endpointURL)/cf" : custom
+        if !custom.isEmpty { return custom }
+        return endpointURL.isEmpty ? "" : "\(endpointURL)/cf"
     }
 
     private var service: AlertingService { AlertingService(client: CFAPIClient(authManager: auth)) }
@@ -101,6 +103,11 @@ final class CFAlertingViewModel {
             if let existing = policy(for: alertType) {
                 try await service.deletePolicy(accountId: accountId, id: existing.id)
             } else {
+                guard !cfWebhookURL.isEmpty else {
+                    self.error = String(localized: "未启用端点推送时请先填写自定义 Webhook 地址（如 Bark 中继），否则无法接线。")
+                    busyAlertType = nil
+                    return
+                }
                 let webhookId = try await ensureWebhook(accountId: accountId)
                 _ = try await service.createPolicy(
                     accountId: accountId, name: "OC: \(displayName)", alertType: alertType, webhookId: webhookId
