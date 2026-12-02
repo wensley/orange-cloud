@@ -32,6 +32,40 @@ struct WorkerSecretsView: View {
     private var canBind:    Bool { canWrite && (canReadD1 || canReadKV || canReadR2) }
 
     var body: some View {
+        listContent
+            .background { SkyBackground() }
+            .navigationTitle("变量与密钥")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if canWrite {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("批量导入 JSON", systemImage: "arrow.down.doc") {
+                            sheet = .bulkImport
+                        }
+                    }
+                }
+            }
+            .task { if !viewModel.loaded { await viewModel.load() } }
+            .sheet(item: $sheet) { kind in
+                switch kind {
+                case .bulkImport:
+                    WorkerBulkImportSheet(viewModel: viewModel)
+                case .bindResource:
+                    WorkerBindResourceSheet(viewModel: viewModel, canReadD1: canReadD1, canReadKV: canReadKV, canReadR2: canReadR2)
+                default:
+                    WorkerValueEditorSheet(kind: kind, viewModel: viewModel)
+                }
+            }
+            .modifier(WorkerSecretsDialogsModifier(
+                viewModel: viewModel,
+                secretToDelete: $secretToDelete,
+                variableToDelete: $variableToDelete,
+                bindingToUnbind: $bindingToUnbind,
+                sheet: sheet
+            ))
+    }
+
+    private var listContent: some View {
         Group {
             if !viewModel.loaded && viewModel.isLoading {
                 SkeletonList(rows: 5, icon: .none, trailing: true)
@@ -46,69 +80,6 @@ struct WorkerSecretsView: View {
                 .scrollContentBackground(.hidden)
                 .refreshable { await viewModel.load() }
             }
-        }
-        .background { SkyBackground() }
-        .navigationTitle("变量与密钥")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if canWrite {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("批量导入 JSON", systemImage: "arrow.down.doc") {
-                        sheet = .bulkImport
-                    }
-                }
-            }
-        }
-        .confirmationDialog(
-            secretToDelete.map { String(localized: "删除密钥「\($0.name)」？") } ?? "",
-            isPresented: Binding(get: { secretToDelete != nil }, set: { if !$0 { secretToDelete = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("删除", role: .destructive) {
-                if let s = secretToDelete { Task { await viewModel.deleteSecret(s) } }
-            }
-        } message: {
-            Text("密钥值无法读回，删除后需重新设置，不可撤销。")
-        }
-        .confirmationDialog(
-            variableToDelete.map { String(localized: "删除变量「\($0.name)」？") } ?? "",
-            isPresented: Binding(get: { variableToDelete != nil }, set: { if !$0 { variableToDelete = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("删除", role: .destructive) {
-                if let v = variableToDelete { Task { await viewModel.deleteVariable(v) } }
-            }
-        }
-        .confirmationDialog(
-            bindingToUnbind.map { String(localized: "解除绑定「\($0.name)」？") } ?? "",
-            isPresented: Binding(get: { bindingToUnbind != nil }, set: { if !$0 { bindingToUnbind = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("解除绑定", role: .destructive) {
-                if let b = bindingToUnbind { Task { await viewModel.unbindResource(b) } }
-            }
-        } message: {
-            Text("仅解除该 Worker 与此资源的绑定，不会删除资源本身。")
-        }
-        .task { if !viewModel.loaded { await viewModel.load() } }
-        .sheet(item: $sheet) { kind in
-            switch kind {
-            case .bulkImport:
-                WorkerBulkImportSheet(viewModel: viewModel)
-            case .bindResource:
-                WorkerBindResourceSheet(viewModel: viewModel, canReadD1: canReadD1, canReadKV: canReadKV, canReadR2: canReadR2)
-            default:
-                WorkerValueEditorSheet(kind: kind, viewModel: viewModel)
-            }
-        }
-        .alert("出错了", isPresented: .init(
-            get: { viewModel.error != nil && sheet == nil },
-            set: { if !$0 { viewModel.error = nil } }
-        )) {
-            apiErrorDocButton(for: viewModel.error)
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(viewModel.error ?? "")
         }
     }
 
@@ -701,5 +672,93 @@ private struct WorkerBindResourceSheet: View {
         if let first = s.first, first.isNumber { s.insert("_", at: s.startIndex) }
         let result = String(s)
         return result.isEmpty ? "BINDING" : result
+    }
+}
+
+// MARK: - 弹窗 / alert 集中修饰器
+//
+// body 的修饰链（Group + 3 个 confirmationDialog + alert + sheet + task）曾让
+// Xcode 26.3 的 Swift 编译器在 :34 超时（"unable to type-check this expression
+// in reasonable time"，Archive exit 65）。与 ZoneDetailDialogsModifier 同款修法：
+// 弹窗、alert 抽成一个 ViewModifier，根 body 只剩内容 + 少量修饰符；修饰器内部
+// 再按组拆成小函数，每组只含一个弹窗，避免修饰器自己的 body 又变成一条长链。
+// 行为与抽出前完全一致。
+
+private struct WorkerSecretsDialogsModifier: ViewModifier {
+
+    let viewModel: WorkerBindingsViewModel
+    @Binding var secretToDelete: WorkerSecret?
+    @Binding var variableToDelete: WorkerBinding?
+    @Binding var bindingToUnbind: WorkerBinding?
+    let sheet: EditorSheet?
+
+    func body(content: Content) -> some View {
+        errorAlert(
+            unbindDialog(
+                variableDialog(
+                    secretDialog(content)
+                )
+            )
+        )
+    }
+
+    /// 删除密钥确认
+    private func secretDialog<C: View>(_ content: C) -> some View {
+        content
+            .confirmationDialog(
+                secretToDelete.map { String(localized: "删除密钥「\($0.name)」？") } ?? "",
+                isPresented: Binding(get: { secretToDelete != nil }, set: { if !$0 { secretToDelete = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("删除", role: .destructive) {
+                    if let s = secretToDelete { Task { await viewModel.deleteSecret(s) } }
+                }
+            } message: {
+                Text("密钥值无法读回，删除后需重新设置，不可撤销。")
+            }
+    }
+
+    /// 删除变量确认
+    private func variableDialog<C: View>(_ content: C) -> some View {
+        content
+            .confirmationDialog(
+                variableToDelete.map { String(localized: "删除变量「\($0.name)」？") } ?? "",
+                isPresented: Binding(get: { variableToDelete != nil }, set: { if !$0 { variableToDelete = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("删除", role: .destructive) {
+                    if let v = variableToDelete { Task { await viewModel.deleteVariable(v) } }
+                }
+            }
+    }
+
+    /// 解除绑定确认
+    private func unbindDialog<C: View>(_ content: C) -> some View {
+        content
+            .confirmationDialog(
+                bindingToUnbind.map { String(localized: "解除绑定「\($0.name)」？") } ?? "",
+                isPresented: Binding(get: { bindingToUnbind != nil }, set: { if !$0 { bindingToUnbind = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("解除绑定", role: .destructive) {
+                    if let b = bindingToUnbind { Task { await viewModel.unbindResource(b) } }
+                }
+            } message: {
+                Text("仅解除该 Worker 与此资源的绑定，不会删除资源本身。")
+            }
+    }
+
+    /// 报错提示（有 sheet 打开时不弹，避免盖住编辑器）
+    private func errorAlert<C: View>(_ content: C) -> some View {
+        content
+            .alert("出错了", isPresented: .init(
+                get: { viewModel.error != nil && sheet == nil },
+                set: { if !$0 { viewModel.error = nil } }
+            )) {
+                apiErrorDocButton(for: viewModel.error)
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(viewModel.error ?? "")
+            }
     }
 }
