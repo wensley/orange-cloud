@@ -15,7 +15,7 @@ on:
 jobs:
   build:
     # 如果 macos-26 不可用，可改成 macos-15（需其镜像里带 Xcode 26）
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
