@@ -26,6 +26,16 @@ final class CFAlertingViewModel {
     var isLoading = false
     var error: String?
     var busyAlertType: String?
+    /// Pages 告警筛选弹层（只在开启 pages_event_alert 时出现）。
+    var pagesFilterAlert: CFAvailableAlert?
+    private(set) var pagesProjects: [CFPagesProject] = []
+    var selectedProjectIds: Set<String> = []
+    var selectedEnvironments: Set<String> = []
+    var selectedEvents: Set<String> = []
+
+    /// pages_event_alert 的筛选枚举（Cloudflare 固定值，2026-12-03 经 API 实测建策略 201 成功）。
+    static let pagesEnvironments = ["ENVIRONMENT_PRODUCTION", "ENVIRONMENT_PREVIEW"]
+    static let pagesEvents = ["EVENT_DEPLOYMENT_STARTED", "EVENT_DEPLOYMENT_FAILED", "EVENT_DEPLOYMENT_SUCCESS"]
 
     init(auth: AuthManager, endpointURL: String) {
         self.auth = auth
@@ -127,6 +137,18 @@ final class CFAlertingViewModel {
                     busyAlertType = nil
                     return
                 }
+                // 需要必填筛选的告警不能直接建策略（filters 传 {} 会报 17103）：
+                // Pages 弹筛选框让用户选，其他类型 App 内暂不支持。
+                if let alert = groups.flatMap(\.alerts).first(where: { $0.type == alertType }),
+                   alert.requiresFilters {
+                    busyAlertType = nil
+                    if alertType == "pages_event_alert" {
+                        await openPagesFilter(alert: alert)
+                    } else {
+                        self.error = String(localized: "「\(displayName)」需要在 Cloudflare 控制台里选择筛选条件，App 内暂不支持开启。")
+                    }
+                    return
+                }
                 let webhookId = try await ensureWebhook(accountId: accountId)
                 _ = try await service.createPolicy(
                     accountId: accountId, name: "OC: \(displayName)", alertType: alertType, webhookId: webhookId
@@ -134,8 +156,60 @@ final class CFAlertingViewModel {
             }
             policies = try await service.policies(accountId: accountId)
         } catch {
-            self.error = error.localizedDescription
+            self.error = friendlyError(error, displayName: displayName)
         }
         busyAlertType = nil
+    }
+
+    /// 打开 Pages 筛选框：拉取账号的 Pages 项目，默认全选（全部项目 / 两种环境 / 三种事件）。
+    private func openPagesFilter(alert: CFAvailableAlert) async {
+        guard let accountId = selectedAccountId else { return }
+        do {
+            if pagesProjects.isEmpty { pagesProjects = try await service.pagesProjects(accountId: accountId) }
+            selectedProjectIds = Set(pagesProjects.map(\.id))
+            selectedEnvironments = Set(Self.pagesEnvironments)
+            selectedEvents = Set(Self.pagesEvents)
+            pagesFilterAlert = alert
+        } catch {
+            self.error = friendlyError(error, displayName: alert.label)
+        }
+    }
+
+    /// 按筛选框里的选择创建 Pages 告警策略。
+    func confirmPagesFilter() async {
+        guard let alert = pagesFilterAlert, let accountId = selectedAccountId else { return }
+        guard !selectedProjectIds.isEmpty, !selectedEnvironments.isEmpty, !selectedEvents.isEmpty else { return }
+        busyAlertType = alert.type
+        error = nil
+        do {
+            guard !cfWebhookURL.isEmpty else {
+                self.error = String(localized: "未启用端点推送时请先填写自定义 Webhook 地址（如 Bark 中继），否则无法接线。")
+                busyAlertType = nil
+                return
+            }
+            let webhookId = try await ensureWebhook(accountId: accountId)
+            _ = try await service.createPolicy(
+                accountId: accountId, name: "OC: \(alert.label)", alertType: alert.type, webhookId: webhookId,
+                filters: [
+                    "project_id": Array(selectedProjectIds),
+                    "environment": Array(selectedEnvironments),
+                    "event": Array(selectedEvents),
+                ]
+            )
+            pagesFilterAlert = nil
+            policies = try await service.policies(accountId: accountId)
+        } catch {
+            self.error = friendlyError(error, displayName: alert.label)
+        }
+        busyAlertType = nil
+    }
+
+    /// 17103（建策略没给必填筛选）翻译成人话；其他错误原样。
+    private func friendlyError(_ error: Error, displayName: String) -> String {
+        if let apiError = error as? APIError,
+           case .cloudflareError(let code, _, _) = apiError, code == 17103 {
+            return String(localized: "「\(displayName)」需要选择筛选条件才能开启（如 Pages 要选项目、环境和事件），请重试或在 Cloudflare 控制台开启。")
+        }
+        return error.localizedDescription
     }
 }

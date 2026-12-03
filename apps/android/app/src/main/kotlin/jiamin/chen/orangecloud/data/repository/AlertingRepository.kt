@@ -7,6 +7,7 @@ import jiamin.chen.orangecloud.data.model.CFAlertPolicyCreate
 import jiamin.chen.orangecloud.data.model.CFAlertingId
 import jiamin.chen.orangecloud.data.model.CFAvailableAlert
 import jiamin.chen.orangecloud.data.model.CFMechanismRef
+import jiamin.chen.orangecloud.data.model.CFPagesProject
 import jiamin.chen.orangecloud.data.model.CFWebhookCreate
 import jiamin.chen.orangecloud.data.model.CFWebhookDestination
 import javax.inject.Inject
@@ -43,7 +44,13 @@ class AlertingRepository @Inject constructor(
         return api.get<List<CFAlertPolicy>>("accounts/$accountId/alerting/v3/policies")
     }
 
-    suspend fun createPolicy(accountId: String, name: String, alertType: String, webhookId: String): String {
+    suspend fun createPolicy(
+        accountId: String,
+        name: String,
+        alertType: String,
+        webhookId: String,
+        filters: Map<String, List<String>> = emptyMap(),
+    ): String {
         val result = api.post<CFAlertingId, CFAlertPolicyCreate>(
             "accounts/$accountId/alerting/v3/policies",
             CFAlertPolicyCreate(
@@ -51,10 +58,15 @@ class AlertingRepository @Inject constructor(
                 alertType = alertType,
                 enabled = true,
                 mechanisms = CFAlertMechanisms(webhooks = listOf(CFMechanismRef(webhookId)), email = null),
-                filters = emptyMap(),
+                filters = filters,
             ),
         )
         return result.id
+    }
+
+    /** Pages 项目列表（pages_event_alert 的 project_id 筛选值）。 */
+    suspend fun pagesProjects(accountId: String): List<CFPagesProject> {
+        return api.get<List<CFPagesProject>>("accounts/$accountId/pages/projects")
     }
 
     suspend fun deletePolicy(accountId: String, id: String) {

@@ -55,19 +55,28 @@ struct AlertingService {
         return response.result ?? []
     }
 
-    func createPolicy(accountId: String, name: String, alertType: String, webhookId: String) async throws -> String {
+    func createPolicy(accountId: String, name: String, alertType: String, webhookId: String, filters: [String: [String]] = [:]) async throws -> String {
         let body = CFAlertPolicyCreate(
             name: name,
             alertType: alertType,
             enabled: true,
             mechanisms: CFAlertMechanisms(webhooks: [CFMechanismRef(id: webhookId)], email: nil),
-            filters: [:]
+            filters: filters
         )
         let response: CFAPIResponse<CFAlertingIDResult> = try await client.post(
             "accounts/\(accountId)/alerting/v3/policies", body: body
         )
         guard response.success, let id = response.result?.id else { throw response.toAPIError() }
         return id
+    }
+
+    /// Pages 项目列表（pages_event_alert 的 project_id 筛选值）。
+    func pagesProjects(accountId: String) async throws -> [CFPagesProject] {
+        let response: CFAPIResponseArray<CFPagesProject> = try await client.get(
+            "accounts/\(accountId)/pages/projects"
+        )
+        guard response.success else { throw response.toAPIError() }
+        return response.result ?? []
     }
 
     func deletePolicy(accountId: String, id: String) async throws {
