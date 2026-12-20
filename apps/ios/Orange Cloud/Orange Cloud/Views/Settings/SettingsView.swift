@@ -19,8 +19,6 @@ struct SettingsView: View {
     @State private var showProPaywall = false
     @State private var showAddAccountPaywall = false
     @State private var showAuditPaywall = false
-    @State private var showFeedback = false
-    @State private var logShareItems: [Any]?
 
     /// 「今日」用量的日界口径（App Group，与 Widget 共享），默认 UTC
     @AppStorage(DayBoundary.storageKey, store: UserDefaults(suiteName: WidgetSnapshot.appGroupID))
@@ -40,7 +38,6 @@ struct SettingsView: View {
                 notificationSection
                 serviceSection
                 toolsSection
-                helpSection
                 aboutSection
             }
             .daybreakList()
@@ -59,14 +56,6 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showAuditPaywall) {
                 PaywallView(feature: .auditLog)
-            }
-            .sheet(isPresented: $showFeedback) {
-                FeedbackView()
-            }
-            .sheet(isPresented: logShareBinding) {
-                if let logShareItems {
-                    ActivityView(items: logShareItems)
-                }
             }
         }
     }
@@ -329,44 +318,6 @@ struct SettingsView: View {
     .glassRow()
     }
 
-    // MARK: - body 分组（拆分 333 行 body：Xcode 26.6 类型推断超时风险）
-    @ViewBuilder private var helpSection: some View {
-    // ── 帮助与反馈 ──
-    Section {
-        Button {
-            showFeedback = true
-        } label: {
-            HStack(spacing: 12) {
-                TintIcon(systemImage: "envelope", color: .ocOrange)
-                Text("发送反馈")
-                    .foregroundStyle(.primary)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-        }
-        Button {
-            exportLogs()
-        } label: {
-            HStack(spacing: 12) {
-                TintIcon(systemImage: "doc.text.magnifyingglass", color: .gray)
-                Text("导出诊断日志")
-                    .foregroundStyle(.primary)
-                Spacer()
-                Image(systemName: "square.and.arrow.up")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
-        }
-    } header: {
-        Text("帮助与反馈")
-    } footer: {
-        Text("反馈通过邮件发送给我们，可附带本地诊断日志（不含你的令牌或密钥）便于排查问题。")
-    }
-    .glassRow()
-
-    }
 
     // MARK: - body 分组（拆分 333 行 body：Xcode 26.6 类型推断超时风险）
     @ViewBuilder private var aboutSection: some View {
@@ -385,22 +336,8 @@ struct SettingsView: View {
     }
     .glassRow()
 
-    // ── 来自柘家科技（同开发者的其他 App，放在最底部）──
-    MoreAppsSection()
     }
 
-    /// 导出诊断日志：写到临时文件并拉起系统分享
-    private func exportLogs() {
-        if let url = LogFileStore.shared.exportedFileURL() {
-            logShareItems = [url]
-        } else {
-            logShareItems = [String(localized: "（暂无诊断日志）")]
-        }
-    }
-
-    private var logShareBinding: Binding<Bool> {
-        Binding(get: { logShareItems != nil }, set: { if !$0 { logShareItems = nil } })
-    }
 
     // MARK: - 身份行
 

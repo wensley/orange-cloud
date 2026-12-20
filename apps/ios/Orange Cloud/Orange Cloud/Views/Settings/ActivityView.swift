@@ -1,0 +1,17 @@
+//
+//  ActivityView.swift
+//  Orange Cloud
+//
+//  系统分享面板（UIActivityViewController 封装）。
+//
+
+import SwiftUI
+import UIKit
+
+struct ActivityView: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
